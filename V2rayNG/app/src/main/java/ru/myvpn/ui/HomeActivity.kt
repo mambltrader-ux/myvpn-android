@@ -2,7 +2,11 @@ package ru.myvpn.ui
 
 import android.app.Activity
 import android.content.Context
+import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.util.Base64
+import androidx.appcompat.app.AlertDialog
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
@@ -121,6 +125,37 @@ private object Engine {
             val port = prop(p, "getServerPort")?.toString()?.toIntOrNull()
             Srv(guid, remarks, host, port)
         }
+    }
+
+    val CONFIG = listOf("com.v2ray.ang.handler.AngConfigManager", "com.v2ray.ang.util.AngConfigManager")
+    val SUBITEM = listOf("com.v2ray.ang.dto.SubscriptionItem", "com.v2ray.ang.model.SubscriptionItem")
+
+    /** Добавляет подписку и сразу загружает серверы. Возвращает число серверов или -1. */
+    fun addSubscription(url: String): Int {
+        val subId = java.util.UUID.randomUUID().toString().replace("-", "")
+        var saved = false
+        for (cn in SUBITEM) {
+            try {
+                val cls = Class.forName(cn)
+                val item = cls.getDeclaredConstructor().newInstance()
+                cls.getMethod("setRemarks", String::class.java).invoke(item, "MyVPN")
+                cls.getMethod("setUrl", String::class.java).invoke(item, url)
+                saved = call(MMKV, listOf("encodeSubscription"), subId, item).ok
+                if (saved) break
+            } catch (e: Throwable) { }
+        }
+        val body = try {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = 10000; c.readTimeout = 15000
+            c.setRequestProperty("User-Agent", "v2rayNG/MyVPN")
+            c.inputStream.bufferedReader().use { it.readText() }.trim()
+        } catch (e: Throwable) { return -1 }
+        val text = if (body.contains("://")) body else try { String(Base64.decode(body, Base64.DEFAULT)) } catch (e: Throwable) { body }
+        val before = (call(MMKV, listOf("decodeAllServerList")).v as? List<*>)?.size ?: 0
+        val r = call(CONFIG, listOf("importBatchConfig"), text, if (saved) subId else "", false)
+        if (!r.ok) return -1
+        val after = (call(MMKV, listOf("decodeAllServerList")).v as? List<*>)?.size ?: 0
+        return maxOf(after - before, 0)
     }
 
     fun copyGeo(ctx: Context) {
@@ -550,7 +585,7 @@ class HomeActivity : AppCompatActivity() {
                 addView(text("Добавьте подписку MyVPN — страны появятся здесь автоматически.", 13f, MUTED))
                 addView(text("Добавить подписку", 14f, BG, 2).apply {
                     gravity = Gravity.CENTER; background = box(ACC, 14); setPadding(0, dp(12), 0, dp(12))
-                    setOnClickListener { openEngine() }
+                    setOnClickListener { subDialog() }
                 })
             })
             return
@@ -654,7 +689,7 @@ class HomeActivity : AppCompatActivity() {
         Triple("WhatsApp", "https://web.whatsapp.com/", false),
         Triple("Telegram", "https://telegram.org/", false),
         Triple("Госуслуги", "https://www.gosuslugi.ru/", true),
-        Triple("Сбербанк", "https://www.sberbank.ru/", true)
+        Triple("Сбербанк", "https://online.sberbank.ru/", true)
     )
 
     private fun runChecks() {
@@ -668,7 +703,7 @@ class HomeActivity : AppCompatActivity() {
             checksBox.addView(hrow(10).apply {
                 setPadding(0, dp(7), 0, dp(7))
                 addView(st); addView(text(name, 14f), lp(0, -2, 0, 1f))
-                addView(text(if (direct) "напрямую" else "через VPN", 11f, if (direct) Color.parseColor("#CBB9FF") else SOFT).apply {
+                addView(text(if (direct) "напрямую" else if (running) "через VPN" else "без VPN", 11f, if (direct) Color.parseColor("#CBB9FF") else SOFT).apply {
                     background = box(if (direct) Color.parseColor("#231C3D") else Color.parseColor("#16283A"), 999)
                     setPadding(dp(8), dp(3), dp(8), dp(3))
                 })
@@ -710,7 +745,7 @@ class HomeActivity : AppCompatActivity() {
             addView(icon(I_CHEVRON, MUTED, 18))
             setOnClickListener { action() }
         }
-        c.addView(item(I_GLOBE, "Подписка и серверы", "Добавить или обновить подписку", ACC) { openEngine() })
+        c.addView(item(I_GLOBE, "Добавить подписку", "Вставить ссылку MyVPN", ACC) { subDialog() })
         c.addView(item(I_PULSE, "Маршрутизация", "Российские сайты — напрямую", VIOLET) { show(2) })
         c.addView(item(I_GEAR, "Расширенные настройки", "Для опытных пользователей", SOFT) { openEngine() })
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Throwable) { "" }
@@ -752,8 +787,48 @@ class HomeActivity : AppCompatActivity() {
 
     // ---------- логика ----------
     private fun openEngine() {
-        try { startActivity(Intent().setClassName(packageName, Engine.MAIN)) }
+        val names = try {
+            packageManager.getPackageInfo(packageName, PackageManager.GET_ACTIVITIES).activities?.map { it.name } ?: emptyList()
+        } catch (e: Throwable) { emptyList() }
+        val target = names.firstOrNull { it == Engine.MAIN }
+            ?: names.firstOrNull { it.endsWith(".MainActivity") && !it.startsWith("ru.myvpn") }
+            ?: names.firstOrNull { it.contains("Main") && !it.startsWith("ru.myvpn") }
+        try { startActivity(Intent().setClassName(packageName, target ?: Engine.MAIN)) }
         catch (e: Throwable) { toast("Не удалось открыть настройки") }
+    }
+
+    private fun subDialog() {
+        val clip = try {
+            (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+        } catch (e: Throwable) { null }
+        val input = EditText(this).apply {
+            hint = "https://…/s/…"; setSingleLine(); textSize = 14f
+            if (clip != null && clip.startsWith("http")) setText(clip)
+        }
+        val wrap = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input) }
+        AlertDialog.Builder(this)
+            .setTitle("Ссылка подписки MyVPN")
+            .setMessage("Вставьте ссылку, которую вам выдали")
+            .setView(wrap)
+            .setPositiveButton("Добавить") { _, _ -> addSub(input.text.toString().trim()) }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun addSub(url: String) {
+        if (!url.startsWith("http")) { toast("Это не похоже на ссылку подписки"); return }
+        toast("Загружаю серверы…")
+        pool.execute {
+            val n = Engine.addSubscription(url)
+            ui.post {
+                reloadServers()
+                if (n < 0) { toast("Не получилось загрузить. Проверьте ссылку и интернет"); return@post }
+                if (Engine.selected() == null && servers.isNotEmpty()) Engine.select(servers[0].guid)
+                updateServerCard()
+                toast("Готово! Серверов добавлено: $n")
+                show(0)
+            }
+        }
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
@@ -776,7 +851,7 @@ class HomeActivity : AppCompatActivity() {
             return
         }
         if (servers.isEmpty()) reloadServers()
-        if (servers.isEmpty()) { toast("Сначала добавьте подписку MyVPN"); openEngine(); return }
+        if (servers.isEmpty()) { toast("Сначала добавьте подписку MyVPN"); subDialog(); return }
         if (Engine.selected() == null) Engine.select(servers[0].guid)
         val prep = try { VpnService.prepare(this) } catch (e: Throwable) { null }
         if (prep != null) startActivityForResult(prep, 77) else doStart()
