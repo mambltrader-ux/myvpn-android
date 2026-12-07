@@ -415,7 +415,7 @@ class HomeActivity : AppCompatActivity() {
             prefs.edit().putLong("warm", stamp).apply()
             openEngine()
             ui.postDelayed({
-                startActivity(Intent(this, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                startActivity(Intent(this, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             }, 900)
         }
 
@@ -438,7 +438,7 @@ class HomeActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (pages[0].visibility != View.VISIBLE) show(0) else super.onBackPressed()
+        if (pages[0].visibility != View.VISIBLE) show(0) else moveTaskToBack(true)
     }
 
     // ---------- общие кирпичики ----------
