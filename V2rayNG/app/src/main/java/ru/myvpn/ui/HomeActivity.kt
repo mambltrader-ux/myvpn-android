@@ -138,8 +138,11 @@ private object Engine {
     val CONFIG = listOf("com.v2ray.ang.handler.AngConfigManager", "com.v2ray.ang.util.AngConfigManager")
     val SUBITEM = listOf("com.v2ray.ang.dto.SubscriptionItem", "com.v2ray.ang.model.SubscriptionItem")
 
-    /** Добавляет подписку и сразу загружает серверы. Возвращает число серверов или -1. */
+    var lastErr = ""
+
+    /** Добавляет подписку и сразу загружает серверы. Возвращает число серверов или -1 (причина в lastErr). */
     fun addSubscription(url: String): Int {
+        lastErr = ""
         val subId = java.util.UUID.randomUUID().toString().replace("-", "")
         var saved = false
         for (cn in SUBITEM) {
@@ -156,12 +159,14 @@ private object Engine {
             val c = URL(url).openConnection() as HttpURLConnection
             c.connectTimeout = 10000; c.readTimeout = 15000
             c.setRequestProperty("User-Agent", "v2rayNG/MyVPN")
+            val code = c.responseCode
+            if (code != 200) { lastErr = "сервер ответил $code"; return -1 }
             c.inputStream.bufferedReader().use { it.readText() }.trim()
-        } catch (e: Throwable) { return -1 }
+        } catch (e: Throwable) { lastErr = "сеть: ${e.javaClass.simpleName} ${e.message?.take(50) ?: ""}"; return -1 }
         val text = if (body.contains("://")) body else try { String(Base64.decode(body, Base64.DEFAULT)) } catch (e: Throwable) { body }
         val before = (call(MMKV, listOf("decodeAllServerList")).v as? List<*>)?.size ?: 0
         val r = call(CONFIG, listOf("importBatchConfig"), text, if (saved) subId else "", false)
-        if (!r.ok) return -1
+        if (!r.ok) { lastErr = "импорт не сработал"; return -1 }
         val after = (call(MMKV, listOf("decodeAllServerList")).v as? List<*>)?.size ?: 0
         return maxOf(after - before, 0)
     }
@@ -640,7 +645,7 @@ class HomeActivity : AppCompatActivity() {
                         if (s.city.isNotEmpty()) addView(text("· ${s.city}", 14f, MUTED))
                         if (fav.contains(s.guid)) addView(text("★", 13f, AMBER))
                     })
-                    addView(text(if (isSel) "выбрано · через мост Москва" else "через мост Москва", 11f, MUTED))
+                    addView(text(if (isSel) "выбрано · защищённое соединение" else "защищённое соединение", 11f, MUTED))
                 }, lp(0, -2, 0, 1f))
                 addView(vcol(2).apply {
                     gravity = Gravity.END; minimumWidth = dp(54)
@@ -691,7 +696,10 @@ class HomeActivity : AppCompatActivity() {
                     addView(IconView(context, I_PHONE, TXT), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
                 }, text("Телефон", 11f, SOFT).apply { gravity = Gravity.CENTER }))
                 addView(link(hop1), lp(0, -2, 0, 1f))
-                addView(node(codeBox("RU", 44, ACC_BG, ACC), text("Мост\nМосква", 11f, SOFT).apply { gravity = Gravity.CENTER }))
+                addView(node(text("🪐", 22f).apply {
+                    gravity = Gravity.CENTER; background = box(Color.parseColor("#231C3D"), 14)
+                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                }, text("Станция\nЮпитер", 11f, Color.parseColor("#CBB9FF")).apply { gravity = Gravity.CENTER }))
                 addView(link(hop2), lp(0, -2, 0, 1f))
                 addView(node(exitCode, exitName))
             })
@@ -854,7 +862,19 @@ class HomeActivity : AppCompatActivity() {
             val n = Engine.addSubscription(url)
             ui.post {
                 reloadServers()
-                if (n < 0) { toast("Не получилось загрузить. Проверьте ссылку и интернет"); return@post }
+                if (n < 0) {
+                    if (Engine.lastErr.startsWith("сеть") || Engine.lastErr.startsWith("сервер")) {
+                        toast("Не загрузилось (${Engine.lastErr}). Проверьте ссылку")
+                        return@post
+                    }
+                    // запасной путь: встроенный импорт движка по ссылке
+                    try {
+                        val u = android.net.Uri.parse("v2rayng://install-sub?url=" + java.net.URLEncoder.encode(url, "UTF-8") + "&name=MyVPN")
+                        startActivity(Intent(Intent.ACTION_VIEW, u).setPackage(packageName))
+                        toast("Добавляю через движок…")
+                    } catch (e: Throwable) { toast("Не получилось: ${Engine.lastErr}") }
+                    return@post
+                }
                 if (Engine.selected() == null && servers.isNotEmpty()) Engine.select(servers[0].guid)
                 updateServerCard()
                 toast("Готово! Серверов добавлено: $n")
@@ -950,7 +970,7 @@ class HomeActivity : AppCompatActivity() {
             return
         }
         srvCode.text = s.code; srvName.text = s.name
-        srvSub.text = (if (s.city.isNotEmpty()) "${s.city} · " else "") + "через мост Москва"
+        srvSub.text = if (s.city.isNotEmpty()) "${s.city} · защищено" else "Защищённое соединение"
         val p = if (running && latency >= 0) latency else s.ping
         srvPing.text = if (p < 0) "—" else "$p мс"
         srvBars.level = when { p < 0 -> 0; p < 80 -> 4; p < 150 -> 3; p < 300 -> 2; else -> 1 }
@@ -1030,7 +1050,7 @@ class HomeActivity : AppCompatActivity() {
             netTag.text = if (running) "Работает" else "Выкл"
             netTag.background = box(if (running) AMBER else LINE, 999)
             netTag.setTextColor(if (running) Color.parseColor("#1E1A0E") else SOFT)
-            netText.text = if (running) "Соединение идёт через мост в России — работает даже когда оператор включает белые списки."
+            netText.text = if (running) "Защищённое соединение работает даже когда оператор включает белые списки."
                            else "Включите VPN — приложение само выберет обходной маршрут, если оператор включит белые списки."
             tickN++
             if (running && tickN % 15 == 0) refreshOnline()
