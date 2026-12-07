@@ -408,6 +408,7 @@ class HomeActivity : AppCompatActivity() {
         }
         pool.execute { Engine.copyGeo(this) }
         Engine.warmUp(this)
+        ui.postDelayed({ checkUpdate(false) }, 3000)
         val stamp = try { packageManager.getPackageInfo(packageName, 0).lastUpdateTime } catch (e: Throwable) { 0L }
         if (prefs.getLong("warm", -1L) != stamp) {
             // один раз после установки/обновления: даём движку подготовиться и сразу возвращаемся
@@ -787,9 +788,10 @@ class HomeActivity : AppCompatActivity() {
         }
         c.addView(item(I_GLOBE, "Добавить подписку", "Вставить ссылку MyVPN", ACC) { subDialog() })
         c.addView(item(I_PULSE, "Маршрутизация", "Российские сайты — напрямую", VIOLET) { show(2) })
+        c.addView(item(I_BOLT, "Обновления", "Проверить новую версию", ACC) { checkUpdate(true) })
         c.addView(item(I_GEAR, "Расширенные настройки", "Для опытных пользователей", SOFT) { openEngine() })
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Throwable) { "" }
-        c.addView(text("Версия $ver", 12f, MUTED).apply { gravity = Gravity.CENTER }, lp(top = 10))
+        c.addView(text("Версия $ver · сборка ${BUILD_NO % 100000}", 12f, MUTED).apply { gravity = Gravity.CENTER }, lp(top = 10))
         return page(c)
     }
 
@@ -881,6 +883,65 @@ class HomeActivity : AppCompatActivity() {
                 show(0)
             }
         }
+    }
+
+    // ---------- обновления через сервер ----------
+    private val UPDATE_BASE = "http://185.237.186.21/app/"
+    private var updateShown = false
+
+    private fun checkUpdate(manual: Boolean) {
+        if (!manual && updateShown) return
+        pool.execute {
+            val remote = try {
+                val c = URL(UPDATE_BASE + "version.json").openConnection() as HttpURLConnection
+                c.connectTimeout = 6000; c.readTimeout = 6000; c.useCaches = false
+                val t = c.inputStream.bufferedReader().use { it.readText() }
+                Regex("\"build\"\\s*:\\s*(\\d+)").find(t)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
+            } catch (e: Throwable) { -1L }
+            ui.post {
+                if (isFinishing) return@post
+                if (remote > BUILD_NO) {
+                    updateShown = true
+                    AlertDialog.Builder(this)
+                        .setTitle("Доступно обновление")
+                        .setMessage("Вышла новая версия MyVPN Mobile. Обновить сейчас?")
+                        .setPositiveButton("Обновить") { _, _ -> downloadUpdate() }
+                        .setNegativeButton("Позже", null)
+                        .show()
+                } else if (manual) toast(if (remote < 0) "Не удалось проверить обновления" else "У вас последняя версия")
+            }
+        }
+    }
+
+    private fun downloadUpdate() {
+        toast("Скачиваю обновление…")
+        pool.execute {
+            val f = try {
+                val dir = File(cacheDir, "updates"); dir.mkdirs()
+                val out = File(dir, "myvpn.apk")
+                val c = URL(UPDATE_BASE + "myvpn.apk").openConnection() as HttpURLConnection
+                c.connectTimeout = 10000; c.readTimeout = 60000; c.useCaches = false
+                c.inputStream.use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+                out
+            } catch (e: Throwable) { null }
+            ui.post { if (f == null) toast("Не удалось скачать обновление") else installApk(f) }
+        }
+    }
+
+    private fun installApk(f: File) {
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            toast("Разрешите установку для MyVPN и нажмите «Обновить» ещё раз")
+            try {
+                startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:$packageName")))
+            } catch (e: Throwable) { }
+            updateShown = false
+            return
+        }
+        try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.myvpnupd", f)
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Throwable) { toast("Не удалось открыть установку: ${e.javaClass.simpleName}") }
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()

@@ -1,0 +1,40 @@
+name: Publish update
+
+on:
+  workflow_run:
+    workflows: ["Build APK"]
+    types: [completed]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-v8a
+          path: out
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Prepare
+        run: |
+          ls -la out
+          APK=$(find out -name '*.apk' | grep -v fdroid | head -1)
+          [ -n "$APK" ] || APK=$(find out -name '*.apk' | head -1)
+          cp "$APK" myvpn.apk
+          B=$(grep -oE '[0-9]{6,}' V2rayNG/app/src/main/java/ru/myvpn/ui/BuildNo.kt | head -1)
+          echo "{\"build\":${B:-0},\"run\":${{ github.event.workflow_run.run_number }}}" > version.json
+          cat version.json
+      - name: Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest myvpn.apk version.json --title "MyVPN Mobile" --notes "Автообновление" --target ${{ github.event.workflow_run.head_sha }}
