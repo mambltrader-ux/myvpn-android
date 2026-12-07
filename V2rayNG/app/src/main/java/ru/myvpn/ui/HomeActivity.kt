@@ -91,15 +91,23 @@ private object Engine {
     val SETTINGS = listOf("com.v2ray.ang.handler.SettingsManager", "com.v2ray.ang.util.SettingsManager")
     const val MAIN = "com.v2ray.ang.ui.MainActivity"
 
+    val log = ArrayList<String>()
+
     fun call(classes: List<String>, methods: List<String>, vararg args: Any?): Res {
         for (cn in classes) {
             val c = try { Class.forName(cn) } catch (e: Throwable) { continue }
             val inst = try { c.getField("INSTANCE").get(null) } catch (e: Throwable) { null }
             for (mn in methods) {
                 val m = c.methods.firstOrNull { it.name == mn && it.parameterTypes.size == args.size } ?: continue
-                return try { Res(true, m.invoke(inst, *args)) } catch (e: Throwable) { Res(false, null) }
+                val tag = cn.substringAfterLast('.') + "." + mn
+                return try {
+                    val v = m.invoke(inst, *args); log.add("$tag→${v ?: "ok"}"); Res(true, v)
+                } catch (e: Throwable) {
+                    val cause = (e.cause ?: e); log.add("$tag✗${cause.javaClass.simpleName}:${cause.message?.take(60)}"); Res(false, null)
+                }
             }
         }
+        log.add("${methods.first()}: нет")
         return Res(false, null)
     }
 
@@ -348,6 +356,7 @@ class HomeActivity : AppCompatActivity() {
     private lateinit var downSpark: Spark
     private lateinit var upSpark: Spark
     private lateinit var ipTv: TextView
+    private lateinit var diagTv: TextView
     private lateinit var listBox: LinearLayout
     private lateinit var autoSub: TextView
     private lateinit var pingAge: TextView
@@ -474,6 +483,8 @@ class HomeActivity : AppCompatActivity() {
         c.addView(hintTv, lp(top = 16))
         ipTv = text("", 12f, MUTED).apply { gravity = Gravity.CENTER }
         c.addView(ipTv, lp(top = 6))
+        diagTv = text("", 11f, CORAL).apply { gravity = Gravity.CENTER }
+        c.addView(diagTv, lp(top = 4))
 
         srvCode = codeBox("NL", 40, ACC_BG, ACC)
         srvName = text("Выберите страну", 15f, TXT, 1)
@@ -863,10 +874,31 @@ class HomeActivity : AppCompatActivity() {
         if (requestCode == 77 && resultCode == Activity.RESULT_OK) doStart()
     }
 
+    private var attempt = 0
+
     private fun doStart() {
-        starting = true; power.busy = true
-        if (!Engine.start(this)) { starting = false; power.busy = false; toast("Включите в расширенных настройках"); openEngine(); return }
-        ui.postDelayed({ if (starting) { starting = false; power.busy = false } }, 8000)
+        starting = true; power.busy = true; attempt = 0
+        Engine.log.clear(); diagTv.text = ""
+        tryNext()
+    }
+
+    private fun tryNext() {
+        if (running) return
+        val g = Engine.selected()
+        val r = when (attempt) {
+            0 -> Engine.call(Engine.LAUNCH, listOf("startService", "startVService"), this, g)
+            1 -> Engine.call(Engine.LAUNCH, listOf("startServiceFromToggle", "startVServiceFromToggle"), this)
+            2 -> Engine.call(Engine.LAUNCH, listOf("startVService", "startV2Ray", "startService"), this)
+            else -> null
+        }
+        if (r == null) {
+            starting = false; power.busy = false
+            diagTv.text = "Не запустилось. Серверов: ${servers.size}, выбран: ${if (g == null) "нет" else "да"}\n" + Engine.log.joinToString("\n")
+            toast("Не удалось подключиться — пришлите скриншот")
+            return
+        }
+        attempt++
+        ui.postDelayed({ if (!running && starting) tryNext() }, if (r.ok) 5000L else 150L)
     }
 
     private fun choose(s: Srv) {
@@ -950,7 +982,7 @@ class HomeActivity : AppCompatActivity() {
             if (up != running) {
                 running = up
                 starting = false; power.busy = false
-                if (up) { prefs.edit().putLong("since", System.currentTimeMillis()).apply(); refreshOnline() }
+                if (up) { prefs.edit().putLong("since", System.currentTimeMillis()).apply(); diagTv.text = ""; refreshOnline() }
                 else { prefs.edit().putLong("since", 0L).apply(); latency = -1; ipTv.text = ""; downSpark.clear(); upSpark.clear() }
             }
             if (up && prefs.getLong("since", 0L) == 0L) prefs.edit().putLong("since", System.currentTimeMillis()).apply()
