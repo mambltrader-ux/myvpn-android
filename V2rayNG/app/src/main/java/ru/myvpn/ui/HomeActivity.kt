@@ -101,13 +101,13 @@ private object Engine {
                 val m = c.methods.firstOrNull { it.name == mn && it.parameterTypes.size == args.size } ?: continue
                 val tag = cn.substringAfterLast('.') + "." + mn
                 return try {
-                    val v = m.invoke(inst, *args); log.add("$tag→${v ?: "ok"}"); Res(true, v)
+                    val v = m.invoke(inst, *args); if (cn in LAUNCH) log.add("$tag→${v ?: "ok"}"); Res(true, v)
                 } catch (e: Throwable) {
-                    val cause = (e.cause ?: e); log.add("$tag✗${cause.javaClass.simpleName}:${cause.message?.take(60)}"); Res(false, null)
+                    val cause = (e.cause ?: e); if (cn in LAUNCH) log.add("$tag✗${cause.javaClass.simpleName}:${cause.message?.take(60)}"); Res(false, null)
                 }
             }
         }
-        log.add("${methods.first()}: нет")
+        if (classes === LAUNCH) log.add("${methods.first()}: нет")
         return Res(false, null)
     }
 
@@ -164,6 +164,17 @@ private object Engine {
         if (!r.ok) return -1
         val after = (call(MMKV, listOf("decodeAllServerList")).v as? List<*>)?.size ?: 0
         return maxOf(after - before, 0)
+    }
+
+    /** Своё приложение v2rayNG исключает из VPN, поэтому проверки идём через его локальный SOCKS. */
+    fun proxy(): java.net.Proxy {
+        val port = (call(MMKV, listOf("decodeSettingsString"), "pref_socks_port").v as? String)?.toIntOrNull() ?: 10808
+        return java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
+    }
+
+    fun warmUp(ctx: Context) {
+        call(SETTINGS, listOf("initApp"), ctx)
+        call(listOf("com.v2ray.ang.core.CoreNativeManager", "com.v2ray.ang.handler.V2RayNativeManager", "com.v2ray.ang.util.V2RayNativeManager"), listOf("initCoreEnv"), ctx)
     }
 
     fun copyGeo(ctx: Context) {
@@ -391,6 +402,16 @@ class HomeActivity : AppCompatActivity() {
             isAppearanceLightStatusBars = false; isAppearanceLightNavigationBars = false
         }
         pool.execute { Engine.copyGeo(this) }
+        Engine.warmUp(this)
+        val stamp = try { packageManager.getPackageInfo(packageName, 0).lastUpdateTime } catch (e: Throwable) { 0L }
+        if (prefs.getLong("warm", -1L) != stamp) {
+            // один раз после установки/обновления: даём движку подготовиться и сразу возвращаемся
+            prefs.edit().putLong("warm", stamp).apply()
+            openEngine()
+            ui.postDelayed({
+                startActivity(Intent(this, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            }, 900)
+        }
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
         val stack = FrameLayout(this)
@@ -958,9 +979,12 @@ class HomeActivity : AppCompatActivity() {
         } catch (e: Throwable) { -1 }
     }
 
+    private fun open(url: String): HttpURLConnection =
+        (if (running) URL(url).openConnection(Engine.proxy()) else URL(url).openConnection()) as HttpURLConnection
+
     private fun httpMs(url: String): Long = try {
         val t = SystemClock.elapsedRealtime()
-        val c = URL(url).openConnection() as HttpURLConnection
+        val c = open(url)
         c.connectTimeout = 5000; c.readTimeout = 5000; c.instanceFollowRedirects = false
         c.requestMethod = "GET"; c.responseCode; c.disconnect()
         SystemClock.elapsedRealtime() - t
@@ -1020,13 +1044,18 @@ class HomeActivity : AppCompatActivity() {
             val lat = httpMs("https://www.gstatic.com/generate_204")
             val first = tcpMs(s?.host, s?.port)
             val ip = try {
-                val c = URL("https://api.ipify.org").openConnection() as HttpURLConnection
+                val c = open("https://ipapi.co/country/")
+                c.setRequestProperty("User-Agent", "MyVPN")
                 c.connectTimeout = 5000; c.readTimeout = 5000
                 c.inputStream.bufferedReader().use { it.readText().trim() }
             } catch (e: Throwable) { "" }
             ui.post {
                 latency = lat
-                if (ip.isNotEmpty() && running) ipTv.text = "Ваш IP: $ip"
+                if (running) {
+                    val code = ip.uppercase(Locale.ROOT).take(2)
+                    val name = if (code.length == 2 && code.all { it in 'A'..'Z' }) Country.detect(code)[1] else (s?.name ?: "")
+                    ipTv.text = if (name.isNotEmpty()) "Вы в сети как: $name" else ""
+                }
                 hop1.text = if (first >= 0) "$first мс" else "—"
                 hop2.text = if (lat >= 0 && first >= 0) "${maxOf(lat - first, 1)} мс" else "—"
                 totalTv.text = if (lat >= 0) "$lat мс" else "—"
