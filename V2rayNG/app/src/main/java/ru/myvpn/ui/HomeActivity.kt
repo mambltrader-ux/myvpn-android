@@ -408,6 +408,7 @@ class HomeActivity : AppCompatActivity() {
         }
         pool.execute { Engine.copyGeo(this) }
         Engine.warmUp(this)
+        applyRuRouting()
         ui.postDelayed({ checkUpdate(false) }, 3000)
         val stamp = try { packageManager.getPackageInfo(packageName, 0).lastUpdateTime } catch (e: Throwable) { 0L }
         if (prefs.getLong("warm", -1L) != stamp) {
@@ -978,6 +979,46 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+    // ---------- маршрутизация: российские сайты напрямую ----------
+    private val RU_ROUTING_VER = 1
+
+    private fun applyRuRouting() {
+        if (prefs.getInt("ru_routing_v", 0) == RU_ROUTING_VER) return
+        try {
+            fun rule(remarks: String, tag: String, domain: List<String>? = null, ip: List<String>? = null,
+                     port: String? = null, network: String? = null) =
+                com.v2ray.ang.dto.entities.RulesetItem(
+                    id = java.util.UUID.randomUUID().toString(), remarks = remarks, outboundTag = tag,
+                    domain = domain, ip = ip, port = port, network = network
+                )
+            val rules = mutableListOf(
+                rule("MyVPN: блок QUIC", "block", port = "443", network = "udp"),
+                rule("MyVPN: локальная сеть", "direct", ip = listOf("geoip:private")),
+                rule("MyVPN: локальные домены", "direct", domain = listOf("geosite:private")),
+                // Только крупные сервисы (они есть в белых списках) — напрямую.
+                // Остальные российские сайты идут через мост: так они открываются и при отключениях (БПЛА).
+                rule("MyVPN: крупные российские сервисы", "direct", domain = listOf(
+                    "domain:gosuslugi.ru", "domain:nalog.ru", "domain:nalog.gov.ru", "domain:mos.ru", "domain:esia.gosuslugi.ru",
+                    "domain:sberbank.ru", "domain:sber.ru", "domain:sberbank.com", "domain:tbank.ru", "domain:tinkoff.ru",
+                    "domain:vtb.ru", "domain:alfabank.ru", "domain:gazprombank.ru", "domain:nspk.ru", "domain:pochtabank.ru",
+                    "domain:yandex.ru", "domain:yandex.net", "domain:yandex.com", "domain:yastatic.net", "domain:ya.ru",
+                    "domain:dzen.ru", "domain:kinopoisk.ru",
+                    "domain:vk.com", "domain:vk.ru", "domain:vk.me", "domain:userapi.com", "domain:vkuser.net",
+                    "domain:vk-cdn.net", "domain:mycdn.me", "domain:ok.ru", "domain:mail.ru", "domain:imgsmail.ru",
+                    "domain:max.ru", "domain:oneme.ru", "domain:rutube.ru",
+                    "domain:ozon.ru", "domain:ozone.ru", "domain:wildberries.ru", "domain:wb.ru", "domain:wbbasket.ru",
+                    "domain:wbstatic.net", "domain:avito.ru", "domain:avito.st", "domain:2gis.ru", "domain:rzd.ru",
+                    "domain:mts.ru", "domain:beeline.ru", "domain:megafon.ru", "domain:t2.ru", "domain:tele2.ru", "domain:rt.ru"
+                ))
+            )
+            com.v2ray.ang.handler.MmkvManager.encodeRoutingRulesets(rules)
+            com.v2ray.ang.handler.MmkvManager.encodeSettings(com.v2ray.ang.AppConfig.PREF_ROUTING_DOMAIN_STRATEGY, "AsIs")
+            com.v2ray.ang.handler.MmkvManager.encodeSettings(com.v2ray.ang.AppConfig.PREF_DOMESTIC_DNS, "77.88.8.8,77.88.8.1")
+            prefs.edit().putInt("ru_routing_v", RU_ROUTING_VER).apply()
+            if (vpnUp()) Engine.restart(this)
+        } catch (e: Throwable) { }
+    }
 
     private fun vpnUp(): Boolean {
         if (Build.VERSION.SDK_INT < 23) return running
