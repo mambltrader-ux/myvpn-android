@@ -916,15 +916,48 @@ class HomeActivity : AppCompatActivity() {
     private fun downloadUpdate() {
         toast("Скачиваю обновление…")
         pool.execute {
-            val f = try {
-                val dir = File(cacheDir, "updates"); dir.mkdirs()
-                val out = File(dir, "myvpn.apk")
-                val c = URL(UPDATE_BASE + "myvpn.apk").openConnection() as HttpURLConnection
-                c.connectTimeout = 10000; c.readTimeout = 60000; c.useCaches = false
-                c.inputStream.use { i -> out.outputStream().use { o -> i.copyTo(o) } }
-                out
-            } catch (e: Throwable) { null }
-            ui.post { if (f == null) toast("Не удалось скачать обновление") else installApk(f) }
+            val dir = File(cacheDir, "updates"); dir.mkdirs()
+            val out = File(dir, "myvpn.apk")
+            val part = File(dir, "myvpn.apk.part")
+            var ok = false
+            var err = ""
+            for (attempt in 1..3) {
+                try {
+                    part.delete()
+                    val c = URL(UPDATE_BASE + "myvpn.apk?t=" + System.currentTimeMillis()).openConnection() as HttpURLConnection
+                    c.connectTimeout = 15000; c.readTimeout = 30000; c.useCaches = false
+                    c.setRequestProperty("Accept-Encoding", "identity")
+                    if (c.responseCode != 200) throw Exception("HTTP " + c.responseCode)
+                    val total = c.contentLengthLong
+                    var got = 0L
+                    var lastPct = -1
+                    c.inputStream.use { i ->
+                        part.outputStream().use { o ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val n = i.read(buf); if (n < 0) break
+                                o.write(buf, 0, n); got += n
+                                if (total > 0) {
+                                    val pct = (got * 100 / total).toInt()
+                                    if (pct / 25 != lastPct / 25) { lastPct = pct; ui.post { toast("Загрузка обновления: $pct%") } }
+                                }
+                            }
+                        }
+                    }
+                    if (total > 0 && got != total) throw Exception("скачано $got из $total")
+                    if (got < 1_000_000) throw Exception("файл слишком маленький")
+                    val head = part.inputStream().use { val b = ByteArray(2); it.read(b); b }
+                    if (head[0] != 'P'.code.toByte() || head[1] != 'K'.code.toByte()) throw Exception("это не APK")
+                    out.delete()
+                    if (!part.renameTo(out)) throw Exception("не удалось сохранить")
+                    ok = true; break
+                } catch (e: Throwable) {
+                    err = e.message ?: e.javaClass.simpleName
+                    try { Thread.sleep(2000) } catch (x: Throwable) {}
+                }
+            }
+            val e2 = err
+            ui.post { if (!ok) toast("Не удалось скачать обновление ($e2)") else installApk(out) }
         }
     }
 
