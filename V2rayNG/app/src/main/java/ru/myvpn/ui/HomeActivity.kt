@@ -1,0 +1,932 @@
+package ru.myvpn.ui
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.TrafficStats
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.graphics.PathParser
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URL
+import java.util.Locale
+import java.util.concurrent.Executors
+
+// ---------- цвета из дизайна ----------
+private val BG = Color.parseColor("#07111A")
+private val CARD = Color.parseColor("#0F1D29")
+private val LINE = Color.parseColor("#1E3242")
+private val ACC = Color.parseColor("#3EE6CF")
+private val ACC_BG = Color.parseColor("#12333A")
+private val VIOLET = Color.parseColor("#A78BFA")
+private val TXT = Color.parseColor("#E8EDF2")
+private val MUTED = Color.parseColor("#8FA3B5")
+private val SOFT = Color.parseColor("#B7C6D3")
+private val AMBER = Color.parseColor("#FBBF24")
+private val CORAL = Color.parseColor("#F59E8B")
+private val OFF = Color.parseColor("#5B6B7A")
+
+// ---------- иконки (пути из макета, viewport 24) ----------
+private fun circle(cx: Float, cy: Float, r: Float) =
+    "M${cx - r},${cy}a$r,$r 0 1,0 ${2 * r},0a$r,$r 0 1,0 ${-2 * r},0"
+private val I_SHIELD = listOf("M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z")
+private val I_SHIELD_OK = I_SHIELD + "M8.5 12l2.5 2.5 4.5-5"
+private val I_BELL = listOf("M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9", "M10.3 21a1.9 1.9 0 0 0 3.4 0")
+private val I_POWER = listOf("M12 3v8", "M6.4 6.4a8 8 0 1 0 11.2 0")
+private val I_GLOBE = listOf(circle(12f, 12f, 9f), "M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18")
+private val I_PULSE = listOf("M3 12h4l3-8 4 16 3-8h4")
+private val I_USER = listOf(circle(12f, 8f, 4f), "M4 21a8 8 0 0 1 16 0")
+private val I_BACK = listOf("M15 18l-6-6 6-6")
+private val I_SEARCH = listOf(circle(11f, 11f, 7f), "M20 20l-3.5-3.5")
+private val I_BOLT = listOf("M13 2L4 14h7l-1 8 9-12h-7z")
+private val I_PHONE = listOf("M9 2h6a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", "M11 18h2")
+private val I_CHECK = listOf("M5 12l5 5L20 7")
+private val I_X = listOf("M6 6l12 12M18 6L6 18")
+private val I_WARN = I_SHIELD + "M12 8v4M12 16h.01"
+private val I_CHEVRON = listOf("M9 6l6 6-6 6")
+private val I_GEAR = listOf(circle(12f, 12f, 3f), "M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1")
+
+// ---------- доступ к движку v2rayNG через рефлексию (не ломается при обновлениях) ----------
+private class Res(val ok: Boolean, val v: Any?)
+
+private object Engine {
+    val LAUNCH = listOf("com.v2ray.ang.core.LauncherManager", "com.v2ray.ang.handler.V2RayServiceManager", "com.v2ray.ang.service.V2RayServiceManager")
+    val MMKV = listOf("com.v2ray.ang.handler.MmkvManager", "com.v2ray.ang.util.MmkvManager")
+    val SETTINGS = listOf("com.v2ray.ang.handler.SettingsManager", "com.v2ray.ang.util.SettingsManager")
+    const val MAIN = "com.v2ray.ang.ui.MainActivity"
+
+    fun call(classes: List<String>, methods: List<String>, vararg args: Any?): Res {
+        for (cn in classes) {
+            val c = try { Class.forName(cn) } catch (e: Throwable) { continue }
+            val inst = try { c.getField("INSTANCE").get(null) } catch (e: Throwable) { null }
+            for (mn in methods) {
+                val m = c.methods.firstOrNull { it.name == mn && it.parameterTypes.size == args.size } ?: continue
+                return try { Res(true, m.invoke(inst, *args)) } catch (e: Throwable) { Res(false, null) }
+            }
+        }
+        return Res(false, null)
+    }
+
+    fun prop(o: Any?, getter: String): Any? =
+        try { o?.javaClass?.getMethod(getter)?.invoke(o) } catch (e: Throwable) { null }
+
+    fun start(ctx: Context) = call(LAUNCH, listOf("startServiceFromToggle", "startVServiceFromToggle", "startVService", "startV2Ray"), ctx).ok
+    fun stop(ctx: Context) = call(LAUNCH, listOf("stopService", "stopVService", "stopV2Ray"), ctx).ok
+    fun restart(ctx: Context): Boolean {
+        if (call(LAUNCH, listOf("restartService"), ctx).ok) return true
+        stop(ctx); Handler(Looper.getMainLooper()).postDelayed({ start(ctx) }, 900); return true
+    }
+    fun selected(): String? = call(MMKV, listOf("getSelectServer")).v as? String
+    fun select(guid: String) = call(MMKV, listOf("setSelectServer"), guid).ok
+
+    fun servers(): List<Srv> {
+        val list = call(MMKV, listOf("decodeAllServerList")).v as? List<*> ?: return emptyList()
+        return list.mapNotNull { g ->
+            val guid = g as? String ?: return@mapNotNull null
+            val p = call(MMKV, listOf("decodeServerConfig"), guid).v ?: return@mapNotNull null
+            val remarks = prop(p, "getRemarks")?.toString() ?: "Сервер"
+            val host = prop(p, "getServer")?.toString()
+            val port = prop(p, "getServerPort")?.toString()?.toIntOrNull()
+            Srv(guid, remarks, host, port)
+        }
+    }
+
+    fun copyGeo(ctx: Context) {
+        try {
+            val dir = File(call(SETTINGS, listOf("userAssetPath"), ctx).v as? String ?: return)
+            dir.mkdirs()
+            ctx.assets.list("")?.filter { it.endsWith(".dat") }?.forEach { n ->
+                val f = File(dir, n)
+                if (!f.exists()) ctx.assets.open(n).use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+            }
+        } catch (e: Throwable) { }
+    }
+}
+
+private class Srv(val guid: String, val remarks: String, val host: String?, val port: Int?) {
+    val code: String
+    val name: String
+    val city: String
+    init {
+        val c = Country.detect(remarks)
+        code = c[0]; name = c[1]; city = c[2]
+    }
+    var ping: Long = -1
+}
+
+private object Country {
+    private val TABLE = listOf(
+        listOf("NL", "Нидерланды", "Амстердам", "nl,netherland,нидерланд,голланд,amsterdam,амстердам"),
+        listOf("DE", "Германия", "Франкфурт", "de,german,герман,frankfurt,франкфурт"),
+        listOf("FI", "Финляндия", "Хельсинки", "fi,finland,финлянд,helsinki,хельсинки"),
+        listOf("PL", "Польша", "Варшава", "pl,poland,польш,warsaw,варшав"),
+        listOf("GB", "Англия", "Лондон", "gb,uk,united kingdom,англи,британ,london,лондон"),
+        listOf("FR", "Франция", "Париж", "fr,france,франц,paris,париж"),
+        listOf("TR", "Турция", "Стамбул", "tr,turkey,турц,istanbul,стамбул"),
+        listOf("US", "США", "Нью-Йорк", "us,usa,united states,сша,америк,new york"),
+        listOf("SE", "Швеция", "Стокгольм", "se,sweden,швец"),
+        listOf("LV", "Латвия", "Рига", "lv,latvia,латви,riga,рига"),
+        listOf("EE", "Эстония", "Таллин", "ee,estonia,эстони"),
+        listOf("KZ", "Казахстан", "Алматы", "kz,kazakh,казах"),
+        listOf("JP", "Япония", "Токио", "jp,japan,япони,tokyo,токио"),
+        listOf("RU", "Россия", "Москва", "ru,russia,росси,moscow,москв")
+    )
+
+    fun detect(remarks: String): List<String> {
+        // флаг-эмодзи → код страны
+        val cpl = ArrayList<Int>()
+        var j = 0
+        while (j < remarks.length) { val cp = Character.codePointAt(remarks, j); cpl.add(cp); j += Character.charCount(cp) }
+        val cps = cpl.toIntArray()
+        for (i in 0 until cps.size - 1) {
+            val a = cps[i]; val b = cps[i + 1]
+            if (a in 0x1F1E6..0x1F1FF && b in 0x1F1E6..0x1F1FF) {
+                val code = "${(a - 0x1F1E6 + 'A'.code).toChar()}${(b - 0x1F1E6 + 'A'.code).toChar()}"
+                val row = TABLE.firstOrNull { it[0] == code }
+                return listOf(code, row?.get(1) ?: code, row?.get(2) ?: "")
+            }
+        }
+        val low = " " + remarks.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N} ]"), " ") + " "
+        for (row in TABLE) {
+            for (k in row[3].split(",")) {
+                val hit = if (k.length <= 3) low.contains(" $k ") else low.contains(k)
+                if (hit) return listOf(row[0], row[1], row[2])
+            }
+        }
+        val short = remarks.trim().take(2).uppercase(Locale.ROOT)
+        return listOf(short.ifEmpty { "VPN" }, remarks.trim().ifEmpty { "Сервер" }, "")
+    }
+}
+
+// ---------- рисованные элементы ----------
+private class IconView(ctx: Context, var paths: List<String>, var color: Int, val stroke: Float = 2f, val fill: Boolean = false) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = if (fill) Paint.Style.FILL else Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+    private val m = Matrix()
+    override fun onDraw(c: Canvas) {
+        val s = minOf(width, height) / 24f
+        paint.color = color; paint.strokeWidth = stroke * s
+        m.reset(); m.setScale(s, s); m.postTranslate((width - 24 * s) / 2f, (height - 24 * s) / 2f)
+        for (d in paths) {
+            val p = try { PathParser.createPathFromPathData(d) } catch (e: Throwable) { null } ?: continue
+            p.transform(m); c.drawPath(p, paint)
+        }
+    }
+}
+
+private class PowerView(ctx: Context) : View(ctx) {
+    var on = false; set(v) { field = v; invalidate() }
+    var busy = false; set(v) { field = v; invalidate() }
+    var label = "Старт"; set(v) { field = v; invalidate() }
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val icon = I_POWER.mapNotNull { try { PathParser.createPathFromPathData(it) } catch (e: Throwable) { null } }
+    private val m = Matrix()
+    private val d = resources.displayMetrics.density
+    private var phase = 0f
+
+    override fun onDraw(c: Canvas) {
+        val cx = width / 2f; val cy = height / 2f
+        val outer = minOf(width, height) / 2f - 2 * d
+        val inner = outer * 176f / 224f
+        val ring = if (on) ACC else OFF
+        // мягкое свечение
+        if (on) for (i in 1..4) {
+            p.style = Paint.Style.STROKE; p.strokeWidth = (4 * i) * d
+            p.color = Color.argb(18 - i * 3, 62, 230, 207)
+            c.drawCircle(cx, cy, inner + (2 * i) * d, p)
+        }
+        p.style = Paint.Style.STROKE; p.strokeWidth = 2 * d
+        p.color = if (on) Color.parseColor("#1B4A4C") else LINE
+        c.drawCircle(cx, cy, outer, p)
+        p.style = Paint.Style.FILL; p.color = CARD
+        c.drawCircle(cx, cy, inner, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 3 * d; p.color = ring
+        if (busy) {
+            phase = (phase + 6f) % 360f
+            c.drawArc(RectF(cx - inner, cy - inner, cx + inner, cy + inner), phase, 100f, false, p)
+            postInvalidateOnAnimation()
+        } else c.drawCircle(cx, cy, inner, p)
+        // значок питания
+        val s = 56 * d / 24f
+        m.reset(); m.setScale(s, s); m.postTranslate(cx - 28 * d, cy - 28 * d - 14 * d)
+        p.strokeWidth = 2.2f * s; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
+        for (src in icon) { val q = Path(src); q.transform(m); c.drawPath(q, p) }
+        // таймер / подпись
+        p.style = Paint.Style.FILL; p.color = TXT; p.textSize = 20 * d
+        p.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); p.textAlign = Paint.Align.CENTER
+        c.drawText(label, cx, cy + 42 * d, p)
+    }
+}
+
+private class Spark(ctx: Context, val color: Int) : View(ctx) {
+    private val vals = ArrayDeque<Float>()
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
+    fun push(v: Float) { vals.addLast(v); while (vals.size > 30) vals.removeFirst(); invalidate() }
+    fun clear() { vals.clear(); invalidate() }
+    override fun onDraw(c: Canvas) {
+        val d = resources.displayMetrics.density
+        p.strokeWidth = 2 * d; p.color = color
+        val data = if (vals.size < 2) List(11) { 0.15f + (it % 3) * 0.05f } else vals.toList()
+        val max = maxOf(data.maxOrNull() ?: 1f, 0.001f)
+        val path = Path()
+        data.forEachIndexed { i, v ->
+            val x = i * (width - 2 * d) / (data.size - 1) + d
+            val y = height - d - (v / max) * (height - 4 * d)
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        if (vals.size < 2) p.alpha = 90 else p.alpha = 255
+        c.drawPath(path, p)
+    }
+}
+
+private class Bars(ctx: Context) : View(ctx) {
+    var level = 4; set(v) { field = v; invalidate() }
+    var color = ACC; set(v) { field = v; invalidate() }
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(c: Canvas) {
+        val d = resources.displayMetrics.density
+        val w = 4 * d; val gap = 2 * d
+        for (i in 0 until 4) {
+            val h = height * (i + 1) / 4f
+            p.color = if (i < level) color else LINE
+            val x = i * (w + gap)
+            c.drawRoundRect(RectF(x, height - h, x + w, height.toFloat()), 2 * d, 2 * d, p)
+        }
+    }
+}
+
+// ---------- экран ----------
+class HomeActivity : AppCompatActivity() {
+    private val ui = Handler(Looper.getMainLooper())
+    private val pool = Executors.newCachedThreadPool()
+    private val prefs by lazy { getSharedPreferences("myvpn_ui", MODE_PRIVATE) }
+    private fun dp(v: Number) = (v.toFloat() * resources.displayMetrics.density).toInt()
+
+    private lateinit var pages: List<View>
+    private lateinit var tabs: List<Pair<IconView, TextView>>
+    private lateinit var power: PowerView
+    private lateinit var pill: TextView
+    private lateinit var pillDot: View
+    private lateinit var pillBox: LinearLayout
+    private lateinit var hintTv: TextView
+    private lateinit var srvCode: TextView
+    private lateinit var srvName: TextView
+    private lateinit var srvSub: TextView
+    private lateinit var srvBars: Bars
+    private lateinit var srvPing: TextView
+    private lateinit var downTv: TextView
+    private lateinit var upTv: TextView
+    private lateinit var downSpark: Spark
+    private lateinit var upSpark: Spark
+    private lateinit var ipTv: TextView
+    private lateinit var listBox: LinearLayout
+    private lateinit var autoSub: TextView
+    private lateinit var pingAge: TextView
+    private lateinit var search: EditText
+    private lateinit var netCard: LinearLayout
+    private lateinit var netTitle: TextView
+    private lateinit var netTag: TextView
+    private lateinit var netText: TextView
+    private lateinit var hop1: TextView
+    private lateinit var hop2: TextView
+    private lateinit var exitCode: TextView
+    private lateinit var exitName: TextView
+    private lateinit var totalTv: TextView
+    private lateinit var checksBox: LinearLayout
+    private lateinit var checksAge: TextView
+
+    private var running = false
+    private var starting = false
+    private var lastRx = -1L
+    private var lastTx = -1L
+    private var servers: List<Srv> = emptyList()
+    private var chip = 0
+    private var lastPingAt = 0L
+    private var latency = -1L
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = BG
+        WindowCompat.getInsetsController(window, window.decorView)?.apply {
+            isAppearanceLightStatusBars = false; isAppearanceLightNavigationBars = false
+        }
+        pool.execute { Engine.copyGeo(this) }
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
+        val stack = FrameLayout(this)
+        pages = listOf(buildHome(), buildServers(), buildNetwork(), buildProfile())
+        pages.forEach { stack.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+        root.addView(stack, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(buildNav(), LinearLayout.LayoutParams(-1, -2))
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, ins ->
+            val b = ins.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(b.left, b.top, b.right, b.bottom); ins
+        }
+        setContentView(root)
+        show(0)
+    }
+
+    override fun onResume() { super.onResume(); reloadServers(); ui.post(tick) }
+    override fun onPause() { super.onPause(); ui.removeCallbacks(tick) }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (pages[0].visibility != View.VISIBLE) show(0) else super.onBackPressed()
+    }
+
+    // ---------- общие кирпичики ----------
+    private fun box(color: Int, r: Int, stroke: Int = 0, strokeColor: Int = 0) = GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(r).toFloat(); if (stroke > 0) setStroke(dp(stroke), strokeColor)
+    }
+    private fun text(s: String, sp: Float, color: Int = TXT, weight: Int = 0) = TextView(this).apply {
+        text = s; textSize = sp; setTextColor(color)
+        typeface = when (weight) {
+            2 -> Typeface.create("sans-serif", Typeface.BOLD)
+            1 -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            else -> Typeface.create("sans-serif", Typeface.NORMAL)
+        }
+        includeFontPadding = false
+    }
+    private fun hrow(gap: Int = 0) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        if (gap > 0) { showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE; dividerDrawable = GradientDrawable().apply { setSize(dp(gap), 1) } }
+    }
+    private fun vcol(gap: Int = 0) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        if (gap > 0) { showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE; dividerDrawable = GradientDrawable().apply { setSize(1, dp(gap)) } }
+    }
+    private fun icon(paths: List<String>, color: Int, size: Int, stroke: Float = 2f) =
+        IconView(this, paths, color, stroke).apply { layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)) }
+    private fun card() = hrow(12).apply { background = box(CARD, 18, 1, LINE); setPadding(dp(16), dp(14), dp(16), dp(14)) }
+    private fun lp(w: Int = -1, h: Int = -2, top: Int = 0, weight: Float = 0f) =
+        LinearLayout.LayoutParams(w, h, weight).apply { topMargin = dp(top) }
+    private fun codeBox(code: String, size: Int, bg: Int, fg: Int) = text(code, 13f, fg, 2).apply {
+        gravity = Gravity.CENTER; background = box(bg, if (size >= 40) 12 else 10)
+        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+    }
+    private fun squareBtn(paths: List<String>, onClick: () -> Unit) = FrameLayout(this).apply {
+        background = box(CARD, 14, 1, LINE)
+        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+        addView(IconView(context, paths, TXT), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+        setOnClickListener { onClick() }
+    }
+    private fun page(content: LinearLayout): View = ScrollView(this).apply {
+        isFillViewport = true; isVerticalScrollBarEnabled = false
+        content.setPadding(dp(20), dp(20), dp(20), dp(20))
+        addView(content, FrameLayout.LayoutParams(-1, -2))
+    }
+    private fun header(title: String, right: View? = null) = hrow(12).apply {
+        addView(squareBtn(I_BACK) { show(0) })
+        addView(text(title, 20f, TXT, 2))
+        if (right != null) { addView(View(context), lp(0, 1, 0, 1f)); addView(right) }
+    }
+
+    // ---------- главная ----------
+    private fun buildHome(): View {
+        val c = vcol()
+        c.addView(hrow().apply {
+            addView(hrow(10).apply {
+                addView(icon(I_SHIELD_OK, ACC, 30))
+                addView(text("MyVPN", 20f, TXT, 2))
+            }, lp(0, -2, 0, 1f))
+            addView(squareBtn(I_BELL) { openEngine() })
+        })
+        pillDot = View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)) }
+        pill = text("", 13f, AMBER, 1)
+        pillBox = hrow(8).apply {
+            setPadding(dp(14), dp(8), dp(14), dp(8)); addView(pillDot); addView(pill)
+        }
+        c.addView(FrameLayout(this).apply { addView(pillBox, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL)) }, lp(top = 22))
+        power = PowerView(this).apply { setOnClickListener { onPower() } }
+        c.addView(FrameLayout(this).apply { addView(power, FrameLayout.LayoutParams(dp(224), dp(224), Gravity.CENTER_HORIZONTAL)) }, lp(top = 26))
+        hintTv = text("", 14f, MUTED).apply { gravity = Gravity.CENTER }
+        c.addView(hintTv, lp(top = 16))
+        ipTv = text("", 12f, MUTED).apply { gravity = Gravity.CENTER }
+        c.addView(ipTv, lp(top = 6))
+
+        srvCode = codeBox("NL", 40, ACC_BG, ACC)
+        srvName = text("Выберите страну", 15f, TXT, 1)
+        srvSub = text("", 12f, MUTED)
+        srvBars = Bars(this).apply { layoutParams = LinearLayout.LayoutParams(dp(22), dp(14)) }
+        srvPing = text("—", 12f, ACC, 1)
+        c.addView(card().apply {
+            addView(srvCode)
+            addView(vcol(2).apply { addView(srvName); addView(srvSub) }, lp(0, -2, 0, 1f))
+            addView(vcol(4).apply { gravity = Gravity.END; addView(srvBars); addView(srvPing) })
+            setOnClickListener { show(1) }
+        }, lp(top = 22))
+
+        downTv = text("—", 20f, TXT, 1); upTv = text("—", 20f, TXT, 1)
+        downSpark = Spark(this, ACC); upSpark = Spark(this, VIOLET)
+        fun stat(title: String, v: TextView, s: Spark) = vcol(6).apply {
+            background = box(CARD, 18, 1, LINE); setPadding(dp(14), dp(14), dp(14), dp(14))
+            addView(text(title, 12f, MUTED))
+            addView(hrow(4).apply { gravity = Gravity.BOTTOM; addView(v); addView(text("Мбит/с", 12f, MUTED)) })
+            addView(s, lp(-1, dp(26)))
+        }
+        c.addView(hrow(12).apply {
+            addView(stat("Загрузка", downTv, downSpark), lp(0, -2, 0, 1f))
+            addView(stat("Отдача", upTv, upSpark), lp(0, -2, 0, 1f))
+        }, lp(top = 12))
+
+        c.addView(card().apply {
+            addView(icon(I_PULSE, VIOLET, 22))
+            addView(vcol(2).apply {
+                addView(text("Умная маршрутизация", 14f, TXT, 1))
+                addView(text("Российские сайты — напрямую", 12f, MUTED))
+            }, lp(0, -2, 0, 1f))
+            addView(text("Вкл", 12f, ACC, 1).apply { background = box(ACC_BG, 999); setPadding(dp(10), dp(4), dp(10), dp(4)) })
+            setOnClickListener { show(2) }
+        }, lp(top = 12))
+        return page(c)
+    }
+
+    // ---------- страны ----------
+    private fun buildServers(): View {
+        val c = vcol(14)
+        pingAge = text("", 12f, MUTED)
+        c.addView(header("Страны", pingAge))
+        search = EditText(this).apply {
+            hint = "Найти страну"; setHintTextColor(MUTED); setTextColor(TXT); textSize = 15f
+            background = null; setSingleLine(); setPadding(0, 0, 0, 0)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
+                override fun afterTextChanged(s: Editable?) { renderList() }
+            })
+        }
+        c.addView(hrow(10).apply {
+            background = box(CARD, 14, 1, LINE); setPadding(dp(14), 0, dp(14), 0)
+            addView(icon(I_SEARCH, MUTED, 18)); addView(search, lp(0, -2, 0, 1f))
+        }, lp(-1, dp(46)))
+        autoSub = text("Подбирается по пингу", 12f, Color.parseColor("#9FE1CB"))
+        c.addView(hrow(12).apply {
+            background = box(ACC_BG, 18, 1, ACC); setPadding(dp(16), dp(14), dp(16), dp(14))
+            addView(FrameLayout(context).apply {
+                background = box(ACC, 12); layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+                addView(IconView(context, I_BOLT, BG, 2.2f), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+            })
+            addView(vcol(2).apply { addView(text("Авто — самый быстрый", 15f, TXT, 1)); addView(autoSub) }, lp(0, -2, 0, 1f))
+            addView(text("Выбрать", 12f, ACC, 1))
+            setOnClickListener { pickFastest() }
+        })
+        val chips = hrow(8)
+        listOf("Все", "Для YouTube", "Для игр", "Избранные").forEachIndexed { i, s ->
+            chips.addView(text(s, 12f, SOFT, 1).apply {
+                setPadding(dp(12), dp(6), dp(12), dp(6)); tag = i
+                setOnClickListener { chip = i; renderChips(chips); renderList() }
+            })
+        }
+        renderChips(chips)
+        c.addView(chips)
+        listBox = vcol(8)
+        c.addView(listBox)
+        return page(c)
+    }
+
+    private fun renderChips(row: LinearLayout) {
+        for (i in 0 until row.childCount) {
+            val t = row.getChildAt(i) as TextView
+            val on = t.tag == chip
+            t.background = if (on) box(TXT, 999) else box(Color.TRANSPARENT, 999, 1, LINE)
+            t.setTextColor(if (on) BG else SOFT)
+        }
+    }
+
+    private fun favs(): MutableSet<String> = HashSet(prefs.getStringSet("fav", emptySet()) ?: emptySet())
+
+    private fun renderList() {
+        if (!::listBox.isInitialized) return
+        listBox.removeAllViews()
+        val q = search.text?.toString()?.trim()?.lowercase(Locale.ROOT) ?: ""
+        val sel = Engine.selected()
+        val fav = favs()
+        var items = servers.filter { q.isEmpty() || it.name.lowercase(Locale.ROOT).contains(q) || it.remarks.lowercase(Locale.ROOT).contains(q) }
+        items = when (chip) {
+            1, 2 -> items.sortedBy { if (it.ping < 0) Long.MAX_VALUE else it.ping }
+            3 -> items.filter { fav.contains(it.guid) }
+            else -> items
+        }
+        if (servers.isEmpty()) {
+            listBox.addView(vcol(10).apply {
+                background = box(CARD, 16, 1, LINE); setPadding(dp(16), dp(16), dp(16), dp(16))
+                addView(text("Серверов пока нет", 15f, TXT, 1))
+                addView(text("Добавьте подписку MyVPN — страны появятся здесь автоматически.", 13f, MUTED))
+                addView(text("Добавить подписку", 14f, BG, 2).apply {
+                    gravity = Gravity.CENTER; background = box(ACC, 14); setPadding(0, dp(12), 0, dp(12))
+                    setOnClickListener { openEngine() }
+                })
+            })
+            return
+        }
+        if (items.isEmpty()) {
+            listBox.addView(text(if (chip == 3) "Удерживайте страну, чтобы добавить в избранные" else "Ничего не найдено", 13f, MUTED).apply { setPadding(dp(4), dp(8), 0, 0) })
+            return
+        }
+        for (s in items) {
+            val isSel = s.guid == sel
+            val pingColor = when { s.ping < 0 -> MUTED; s.ping < 50 -> ACC; s.ping < 100 -> AMBER; else -> CORAL }
+            val label = when { s.ping < 0 -> "проверка"; s.ping < 50 -> "отлично"; s.ping < 100 -> "хорошо"; else -> "далеко" }
+            listBox.addView(hrow(12).apply {
+                background = box(if (isSel) Color.parseColor("#0F2A33") else CARD, 16, 1, if (isSel) Color.parseColor("#2C6B6E") else LINE)
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                addView(codeBox(s.code, 36, Color.parseColor("#16283A"), TXT))
+                addView(vcol(5).apply {
+                    addView(hrow(6).apply {
+                        addView(text(s.name, 14f, TXT, 1))
+                        if (s.city.isNotEmpty()) addView(text("· ${s.city}", 14f, MUTED))
+                        if (fav.contains(s.guid)) addView(text("★", 13f, AMBER))
+                    })
+                    addView(text(if (isSel) "выбрано · через мост Москва" else "через мост Москва", 11f, MUTED))
+                }, lp(0, -2, 0, 1f))
+                addView(vcol(2).apply {
+                    gravity = Gravity.END; minimumWidth = dp(54)
+                    addView(text(if (s.ping < 0) "—" else "${s.ping} мс", 14f, pingColor, 1))
+                    addView(text(label, 11f, MUTED))
+                })
+                setOnClickListener { choose(s) }
+                setOnLongClickListener {
+                    val f = favs(); if (!f.add(s.guid)) f.remove(s.guid)
+                    prefs.edit().putStringSet("fav", f).apply(); renderList(); true
+                }
+            })
+        }
+    }
+
+    // ---------- сеть ----------
+    private fun buildNetwork(): View {
+        val c = vcol(14)
+        c.addView(header("Сеть"))
+        netTitle = text("Антиглушилка", 15f, TXT, 1)
+        netTag = text("", 12f, BG, 1).apply { setPadding(dp(10), dp(4), dp(10), dp(4)) }
+        netText = text("", 13f, Color.parseColor("#E6D3A3")).apply { setLineSpacing(0f, 1.35f) }
+        netCard = vcol(10).apply {
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            addView(hrow(10).apply { addView(icon(I_WARN, AMBER, 22)); addView(netTitle, lp(0, -2, 0, 1f)); addView(netTag) })
+            addView(netText)
+        }
+        c.addView(netCard)
+
+        hop1 = text("—", 11f, ACC); hop2 = text("—", 11f, ACC)
+        exitCode = codeBox("NL", 44, ACC_BG, ACC)
+        exitName = text("Выход", 11f, SOFT).apply { gravity = Gravity.CENTER }
+        totalTv = text("—", 12f, TXT, 1)
+        fun node(v: View, cap: TextView) = vcol(6).apply {
+            gravity = Gravity.CENTER_HORIZONTAL; addView(v); addView(cap)
+            layoutParams = LinearLayout.LayoutParams(dp(64), -2)
+        }
+        fun link(t: TextView) = vcol(2).apply {
+            gravity = Gravity.CENTER_HORIZONTAL; addView(t)
+            addView(View(context).apply { setBackgroundColor(ACC) }, lp(-1, dp(2)))
+        }
+        c.addView(vcol(12).apply {
+            background = box(CARD, 18, 1, LINE); setPadding(dp(16), dp(16), dp(16), dp(16))
+            addView(text("Маршрут соединения", 13f, MUTED))
+            addView(hrow().apply {
+                addView(node(FrameLayout(context).apply {
+                    background = box(Color.parseColor("#16283A"), 14); layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                    addView(IconView(context, I_PHONE, TXT), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+                }, text("Телефон", 11f, SOFT).apply { gravity = Gravity.CENTER }))
+                addView(link(hop1), lp(0, -2, 0, 1f))
+                addView(node(codeBox("RU", 44, ACC_BG, ACC), text("Мост\nМосква", 11f, SOFT).apply { gravity = Gravity.CENTER }))
+                addView(link(hop2), lp(0, -2, 0, 1f))
+                addView(node(exitCode, exitName))
+            })
+            addView(View(context).apply { setBackgroundColor(LINE) }, lp(-1, dp(1)))
+            addView(hrow().apply {
+                addView(text("Итого до интернета", 12f, MUTED), lp(0, -2, 0, 1f)); addView(totalTv)
+            })
+        })
+
+        checksAge = text("", 11f, MUTED)
+        checksBox = vcol()
+        c.addView(vcol(4).apply {
+            background = box(CARD, 18, 1, LINE); setPadding(dp(16), dp(16), dp(16), dp(10))
+            addView(hrow().apply { addView(text("Проверка доступа", 13f, MUTED), lp(0, -2, 0, 1f)); addView(checksAge) })
+            addView(checksBox)
+        })
+        c.addView(text("Проверить снова", 15f, BG, 2).apply {
+            gravity = Gravity.CENTER; background = box(ACC, 16)
+            setOnClickListener { runChecks() }
+        }, lp(-1, dp(50)))
+        return page(c)
+    }
+
+    private val CHECKS = listOf(
+        Triple("YouTube", "https://www.youtube.com/generate_204", false),
+        Triple("Instagram", "https://www.instagram.com/", false),
+        Triple("WhatsApp", "https://web.whatsapp.com/", false),
+        Triple("Telegram", "https://telegram.org/", false),
+        Triple("Госуслуги", "https://www.gosuslugi.ru/", true),
+        Triple("Сбербанк", "https://www.sberbank.ru/", true)
+    )
+
+    private fun runChecks() {
+        checksAge.text = "проверяю…"
+        checksBox.removeAllViews()
+        val rows = CHECKS.map { (name, _, direct) ->
+            val st = FrameLayout(this).apply {
+                background = box(ACC_BG, 999); layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+            }
+            val ms = text("…", 12f, MUTED).apply { gravity = Gravity.END; minWidth = dp(48) }
+            checksBox.addView(hrow(10).apply {
+                setPadding(0, dp(7), 0, dp(7))
+                addView(st); addView(text(name, 14f), lp(0, -2, 0, 1f))
+                addView(text(if (direct) "напрямую" else "через VPN", 11f, if (direct) Color.parseColor("#CBB9FF") else SOFT).apply {
+                    background = box(if (direct) Color.parseColor("#231C3D") else Color.parseColor("#16283A"), 999)
+                    setPadding(dp(8), dp(3), dp(8), dp(3))
+                })
+                addView(ms)
+            })
+            st to ms
+        }
+        CHECKS.forEachIndexed { i, (_, url, _) ->
+            pool.execute {
+                val t = httpMs(url)
+                ui.post {
+                    val (st, ms) = rows[i]
+                    st.removeAllViews()
+                    st.background = box(if (t >= 0) ACC_BG else Color.parseColor("#3A1E1E"), 999)
+                    st.addView(IconView(this, if (t >= 0) I_CHECK else I_X, if (t >= 0) ACC else CORAL, 3f), FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER))
+                    ms.text = if (t >= 0) "$t мс" else "нет"
+                    checksAge.text = "только что"
+                }
+            }
+        }
+    }
+
+    // ---------- профиль ----------
+    private fun buildProfile(): View {
+        val c = vcol(12)
+        c.addView(header("Профиль"))
+        c.addView(vcol(8).apply {
+            gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(18), 0, dp(10))
+            addView(FrameLayout(context).apply {
+                background = box(ACC_BG, 28); layoutParams = LinearLayout.LayoutParams(dp(84), dp(84))
+                addView(IconView(context, I_SHIELD_OK, ACC), FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER))
+            })
+            addView(text("MyVPN Mobile", 20f, TXT, 2))
+            addView(text("Защита и антиглушилка для телефона", 13f, MUTED))
+        })
+        fun item(paths: List<String>, title: String, sub: String, color: Int, action: () -> Unit) = card().apply {
+            addView(icon(paths, color, 22))
+            addView(vcol(2).apply { addView(text(title, 14f, TXT, 1)); addView(text(sub, 12f, MUTED)) }, lp(0, -2, 0, 1f))
+            addView(icon(I_CHEVRON, MUTED, 18))
+            setOnClickListener { action() }
+        }
+        c.addView(item(I_GLOBE, "Подписка и серверы", "Добавить или обновить подписку", ACC) { openEngine() })
+        c.addView(item(I_PULSE, "Маршрутизация", "Российские сайты — напрямую", VIOLET) { show(2) })
+        c.addView(item(I_GEAR, "Расширенные настройки", "Для опытных пользователей", SOFT) { openEngine() })
+        val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Throwable) { "" }
+        c.addView(text("Версия $ver", 12f, MUTED).apply { gravity = Gravity.CENTER }, lp(top = 10))
+        return page(c)
+    }
+
+    // ---------- нижнее меню ----------
+    private fun buildNav(): View {
+        val bar = hrow().apply { setPadding(0, dp(10), 0, dp(14)); setBackgroundColor(BG) }
+        val items = listOf(I_SHIELD to "VPN", I_GLOBE to "Страны", I_PULSE to "Сеть", I_USER to "Профиль")
+        val list = ArrayList<Pair<IconView, TextView>>()
+        items.forEachIndexed { i, (p, s) ->
+            val ic = IconView(this, p, MUTED)
+            val tv = text(s, 11f, MUTED, 1).apply { gravity = Gravity.CENTER }
+            bar.addView(vcol(4).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(ic, LinearLayout.LayoutParams(dp(22), dp(22))); addView(tv)
+                setOnClickListener { show(i) }
+            }, lp(0, -2, 0, 1f))
+            list.add(ic to tv)
+        }
+        tabs = list
+        return vcol().apply {
+            addView(View(context).apply { setBackgroundColor(LINE) }, lp(-1, dp(1)))
+            addView(bar)
+        }
+    }
+
+    private fun show(i: Int) {
+        pages.forEachIndexed { k, v -> v.visibility = if (k == i) View.VISIBLE else View.GONE }
+        tabs.forEachIndexed { k, (ic, tv) ->
+            val col = if (k == i) ACC else MUTED
+            ic.color = col; ic.invalidate(); tv.setTextColor(col)
+        }
+        if (i == 1) { reloadServers(); pingServers() }
+        if (i == 2) runChecks()
+    }
+
+    // ---------- логика ----------
+    private fun openEngine() {
+        try { startActivity(Intent().setClassName(packageName, Engine.MAIN)) }
+        catch (e: Throwable) { toast("Не удалось открыть настройки") }
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+    private fun vpnUp(): Boolean {
+        if (Build.VERSION.SDK_INT < 23) return running
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        for (n in cm.allNetworks) {
+            val cap = cm.getNetworkCapabilities(n) ?: continue
+            if (cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return true
+        }
+        return false
+    }
+
+    private fun onPower() {
+        if (starting) return
+        if (running) {
+            Engine.stop(this); starting = true; power.busy = true
+            ui.postDelayed({ starting = false; power.busy = false }, 2500)
+            return
+        }
+        if (servers.isEmpty()) reloadServers()
+        if (servers.isEmpty()) { toast("Сначала добавьте подписку MyVPN"); openEngine(); return }
+        if (Engine.selected() == null) Engine.select(servers[0].guid)
+        val prep = try { VpnService.prepare(this) } catch (e: Throwable) { null }
+        if (prep != null) startActivityForResult(prep, 77) else doStart()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 77 && resultCode == Activity.RESULT_OK) doStart()
+    }
+
+    private fun doStart() {
+        starting = true; power.busy = true
+        if (!Engine.start(this)) { starting = false; power.busy = false; toast("Включите в расширенных настройках"); openEngine(); return }
+        ui.postDelayed({ if (starting) { starting = false; power.busy = false } }, 8000)
+    }
+
+    private fun choose(s: Srv) {
+        Engine.select(s.guid)
+        if (running) Engine.restart(this)
+        renderList(); updateServerCard(); show(0)
+    }
+
+    private fun pickFastest() {
+        val best = servers.filter { it.ping >= 0 }.minByOrNull { it.ping } ?: servers.firstOrNull()
+        if (best == null) { toast("Серверов пока нет"); return }
+        choose(best)
+    }
+
+    private fun reloadServers() {
+        val old = servers.associateBy { it.guid }
+        servers = Engine.servers().onEach { s -> old[s.guid]?.let { s.ping = it.ping } }
+        renderList(); updateServerCard()
+    }
+
+    private fun current(): Srv? { val g = Engine.selected(); return servers.firstOrNull { it.guid == g } ?: servers.firstOrNull() }
+
+    private fun updateServerCard() {
+        if (!::srvName.isInitialized) return
+        val s = current()
+        if (s == null) {
+            srvCode.text = "?"; srvName.text = "Нет серверов"; srvSub.text = "Добавьте подписку в профиле"; srvPing.text = "—"; srvBars.level = 0
+            return
+        }
+        srvCode.text = s.code; srvName.text = s.name
+        srvSub.text = (if (s.city.isNotEmpty()) "${s.city} · " else "") + "через мост Москва"
+        val p = if (running && latency >= 0) latency else s.ping
+        srvPing.text = if (p < 0) "—" else "$p мс"
+        srvBars.level = when { p < 0 -> 0; p < 80 -> 4; p < 150 -> 3; p < 300 -> 2; else -> 1 }
+        srvBars.color = when { p < 0 -> MUTED; p < 150 -> ACC; p < 300 -> AMBER; else -> CORAL }
+        srvPing.setTextColor(srvBars.color)
+        if (::exitCode.isInitialized) { exitCode.text = s.code; exitName.text = "Выход\n${s.city.ifEmpty { s.name }}" }
+        val best = servers.filter { it.ping >= 0 }.minByOrNull { it.ping }
+        if (::autoSub.isInitialized) autoSub.text = if (best != null) "Сейчас: ${best.name}, ${best.ping} мс" else "Подбирается по пингу"
+    }
+
+    private fun pingServers() {
+        pingAge.text = "проверяю пинг…"
+        val list = servers
+        for (s in list) pool.execute {
+            s.ping = tcpMs(s.host, s.port)
+            ui.post { renderList(); updateServerCard(); pingAge.text = "пинг обновлён сейчас"; lastPingAt = SystemClock.elapsedRealtime() }
+        }
+    }
+
+    private fun tcpMs(host: String?, port: Int?): Long {
+        if (host.isNullOrBlank() || port == null) return -1
+        return try {
+            val t = SystemClock.elapsedRealtime()
+            Socket().use { it.connect(InetSocketAddress(host, port), 3000) }
+            SystemClock.elapsedRealtime() - t
+        } catch (e: Throwable) { -1 }
+    }
+
+    private fun httpMs(url: String): Long = try {
+        val t = SystemClock.elapsedRealtime()
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 5000; c.readTimeout = 5000; c.instanceFollowRedirects = false
+        c.requestMethod = "GET"; c.responseCode; c.disconnect()
+        SystemClock.elapsedRealtime() - t
+    } catch (e: Throwable) { -1 }
+
+    private fun fmt(mbit: Double) = if (mbit >= 100) String.format(Locale("ru"), "%.0f", mbit) else String.format(Locale("ru"), "%.1f", mbit)
+
+    private fun timerText(): String {
+        val since = prefs.getLong("since", 0L)
+        if (since == 0L) return "00:00:00"
+        val s = (System.currentTimeMillis() - since) / 1000
+        return String.format(Locale.ROOT, "%02d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
+    }
+
+    private var tickN = 0
+    private val tick = object : Runnable {
+        override fun run() {
+            val up = vpnUp()
+            if (up != running) {
+                running = up
+                starting = false; power.busy = false
+                if (up) { prefs.edit().putLong("since", System.currentTimeMillis()).apply(); refreshOnline() }
+                else { prefs.edit().putLong("since", 0L).apply(); latency = -1; ipTv.text = ""; downSpark.clear(); upSpark.clear() }
+            }
+            if (up && prefs.getLong("since", 0L) == 0L) prefs.edit().putLong("since", System.currentTimeMillis()).apply()
+            power.on = running
+            power.label = if (running) timerText() else if (starting) "…" else "Старт"
+            pill.text = if (running) "Защищено · антиглушилка активна" else if (starting) "Подключение…" else "Не защищено"
+            val pc = if (running) ACC else AMBER
+            pill.setTextColor(pc); pillDot.background = box(pc, 999)
+            pillBox.background = box(if (running) ACC_BG else Color.parseColor("#2A1E12"), 999)
+            hintTv.text = if (running) "Нажмите, чтобы отключить" else "Нажмите, чтобы подключиться"
+            // скорость
+            val rx = TrafficStats.getTotalRxBytes(); val tx = TrafficStats.getTotalTxBytes()
+            if (running && lastRx >= 0 && rx >= lastRx) {
+                val d = (rx - lastRx) * 8 / 1e6; val u = (tx - lastTx) * 8 / 1e6
+                downTv.text = fmt(d); upTv.text = fmt(u)
+                downSpark.push(d.toFloat()); upSpark.push(u.toFloat())
+            } else if (!running) { downTv.text = "—"; upTv.text = "—" }
+            lastRx = rx; lastTx = tx
+            // антиглушилка
+            netCard.background = box(Color.parseColor(if (running) "#1E1A0E" else "#0F1D29"), 18, 1, Color.parseColor(if (running) "#6B5416" else "#1E3242"))
+            netTag.text = if (running) "Работает" else "Выкл"
+            netTag.background = box(if (running) AMBER else LINE, 999)
+            netTag.setTextColor(if (running) Color.parseColor("#1E1A0E") else SOFT)
+            netText.text = if (running) "Соединение идёт через мост в России — работает даже когда оператор включает белые списки."
+                           else "Включите VPN — приложение само выберет обходной маршрут, если оператор включит белые списки."
+            tickN++
+            if (running && tickN % 15 == 0) refreshOnline()
+            ui.postDelayed(this, 1000)
+        }
+    }
+
+    private fun refreshOnline() {
+        val s = current()
+        pool.execute {
+            val lat = httpMs("https://www.gstatic.com/generate_204")
+            val first = tcpMs(s?.host, s?.port)
+            val ip = try {
+                val c = URL("https://api.ipify.org").openConnection() as HttpURLConnection
+                c.connectTimeout = 5000; c.readTimeout = 5000
+                c.inputStream.bufferedReader().use { it.readText().trim() }
+            } catch (e: Throwable) { "" }
+            ui.post {
+                latency = lat
+                if (ip.isNotEmpty() && running) ipTv.text = "Ваш IP: $ip"
+                hop1.text = if (first >= 0) "$first мс" else "—"
+                hop2.text = if (lat >= 0 && first >= 0) "${maxOf(lat - first, 1)} мс" else "—"
+                totalTv.text = if (lat >= 0) "$lat мс" else "—"
+                updateServerCard()
+            }
+        }
+    }
+
+    override fun onDestroy() { super.onDestroy(); pool.shutdownNow() }
+}
