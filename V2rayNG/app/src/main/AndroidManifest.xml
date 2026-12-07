@@ -65,6 +65,8 @@
         <activity
             android:name=".ui.mobile.main.MainActivity"
             android:exported="true"
+            android:taskAffinity="ru.myvpn.engine"
+            android:excludeFromRecents="true"
             android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

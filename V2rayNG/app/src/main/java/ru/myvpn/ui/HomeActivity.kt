@@ -835,7 +835,7 @@ class HomeActivity : AppCompatActivity() {
         val target = names.firstOrNull { it == Engine.MAIN }
             ?: names.firstOrNull { it.endsWith(".MainActivity") && !it.startsWith("ru.myvpn") }
             ?: names.firstOrNull { it.contains("Main") && !it.startsWith("ru.myvpn") }
-        try { startActivity(Intent().setClassName(packageName, target ?: Engine.MAIN)) }
+        try { startActivity(Intent().setClassName(packageName, target ?: Engine.MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         catch (e: Throwable) { toast("Не удалось открыть настройки") }
     }
 

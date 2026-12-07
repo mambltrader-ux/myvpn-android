@@ -101,7 +101,11 @@ open class MainActivity : HelperBaseComponentActivity() {
 
     @Composable
     override fun ScreenContent() {
-        BackHandler { moveTaskToBack(false) }
+        BackHandler {
+            startActivity(Intent(this, ru.myvpn.ui.HomeActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            finish()
+        }
         MainContent(mainViewModel, ::handleMainAction, ::navigateTo)
     }
 
