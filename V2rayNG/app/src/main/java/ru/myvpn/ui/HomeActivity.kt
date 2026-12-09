@@ -221,25 +221,26 @@ private object Engine {
 
 // ---------- аккаунт: срок, телефоны, объявления, глушилка ----------
 private object Acct {
-    fun subUrl(): String? = try {
+    fun subUrls(): List<String> = try {
         com.v2ray.ang.handler.MmkvManager.decodeSubscriptions()
-            .map { it.subscription.url }.firstOrNull { it.contains("/s/") }
-    } catch (e: Throwable) { null }
+            .map { it.subscription.url.trim() }.filter { it.contains("/s/") }.reversed()
+    } catch (e: Throwable) { emptyList() }
 
+    /** Перебирает все подписки (новые первыми) и берёт ту, по которой сервер отвечает. */
     fun fetch(): org.json.JSONObject? {
-        val u = subUrl() ?: return null
-        val base = u.substringBefore("/s/")
-        val tok = u.substringAfter("/s/").substringBefore("?").trim('/')
-        if (tok.isEmpty()) return null
-        return try {
-            val c = URL("$base/i/$tok").openConnection() as HttpURLConnection
-            c.connectTimeout = 8000; c.readTimeout = 10000; c.useCaches = false
-            if (c.responseCode != 200) null
-            else {
-                val j = org.json.JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-                if (j.optBoolean("ok")) j else null
-            }
-        } catch (e: Throwable) { null }
+        for (u in subUrls()) {
+            val base = u.substringBefore("/s/")
+            val tok = u.substringAfter("/s/").substringBefore("?").trim('/')
+            if (tok.isEmpty()) continue
+            val j = try {
+                val c = URL("$base/i/$tok").openConnection() as HttpURLConnection
+                c.connectTimeout = 8000; c.readTimeout = 10000; c.useCaches = false
+                if (c.responseCode != 200) null
+                else org.json.JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+            } catch (e: Throwable) { null }
+            if (j != null && j.optBoolean("ok")) return j
+        }
+        return null
     }
 
     /** true — белые списки, false — норма, null — непонятно (нет связи) */
@@ -1091,6 +1092,7 @@ class HomeActivity : AppCompatActivity() {
                 if (Engine.selected() == null && servers.isNotEmpty()) Engine.select(servers[0].guid)
                 updateServerCard()
                 toast("Готово! Серверов добавлено: $n")
+                refreshAcct(true)
                 show(0)
             }
         }
