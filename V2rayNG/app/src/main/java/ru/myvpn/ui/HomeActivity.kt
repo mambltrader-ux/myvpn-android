@@ -671,10 +671,10 @@ class HomeActivity : AppCompatActivity() {
                         addView(text(s.name, 14f, TXT, 1))
                         if (s.city.isNotEmpty()) addView(text("· ${s.city}", 14f, MUTED))
                         val tail = s.remarks.substringAfter("·", "").trim()
-                        if (tail.isNotEmpty() && s.city.isEmpty()) addView(text("· $tail", 14f, ACC))
                         if (fav.contains(s.guid)) addView(text("★", 13f, AMBER))
                     })
-                    addView(text(if (isSel) "выбрано · защищённое соединение" else "защищённое соединение", 11f, MUTED))
+                    val kind = s.remarks.substringAfter("·", "").trim().ifEmpty { "обычное подключение" }
+                    addView(text(if (isSel) "выбрано · $kind" else kind, 12f, if (kind == "обычное подключение") MUTED else ACC))
                 }, lp(0, -2, 0, 1f))
                 addView(vcol(2).apply {
                     gravity = Gravity.END; minimumWidth = dp(54)
@@ -1154,7 +1154,8 @@ class HomeActivity : AppCompatActivity() {
             return
         }
         srvCode.text = s.code; srvName.text = s.name
-        srvSub.text = if (s.city.isNotEmpty()) "${s.city} · защищено" else "Защищённое соединение"
+        val kind = s.remarks.substringAfter("·", "").trim()
+        srvSub.text = if (kind.isNotEmpty()) kind.replaceFirstChar { it.uppercase() } else if (s.city.isNotEmpty()) "${s.city} · защищено" else "Защищённое соединение"
         val p = if (running && latency >= 0) latency else s.ping
         srvPing.text = if (p < 0) "—" else "$p мс"
         srvBars.level = when { p < 0 -> 0; p < 80 -> 4; p < 150 -> 3; p < 300 -> 2; else -> 1 }
