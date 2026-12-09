@@ -218,6 +218,149 @@ private object Engine {
     }
 }
 
+
+// ---------- аккаунт: срок, телефоны, объявления, глушилка ----------
+private object Acct {
+    fun subUrl(): String? = try {
+        com.v2ray.ang.handler.MmkvManager.decodeSubscriptions()
+            .map { it.subscription.url }.firstOrNull { it.contains("/s/") }
+    } catch (e: Throwable) { null }
+
+    fun fetch(): org.json.JSONObject? {
+        val u = subUrl() ?: return null
+        val base = u.substringBefore("/s/")
+        val tok = u.substringAfter("/s/").substringBefore("?").trim('/')
+        if (tok.isEmpty()) return null
+        return try {
+            val c = URL("$base/i/$tok").openConnection() as HttpURLConnection
+            c.connectTimeout = 8000; c.readTimeout = 10000; c.useCaches = false
+            if (c.responseCode != 200) null
+            else {
+                val j = org.json.JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+                if (j.optBoolean("ok")) j else null
+            }
+        } catch (e: Throwable) { null }
+    }
+
+    /** true — белые списки, false — норма, null — непонятно (нет связи) */
+    fun jamCheck(ctx: Context): Boolean? {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
+        @Suppress("DEPRECATION")
+        val net = cm.allNetworks.firstOrNull { n ->
+            val cap = cm.getNetworkCapabilities(n)
+            cap != null && cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                !cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        } ?: return null
+        fun get(url: String, minBytes: Int): Boolean = try {
+            val c = net.openConnection(URL(url)) as HttpURLConnection
+            c.connectTimeout = 6000; c.readTimeout = 8000; c.useCaches = false
+            c.setRequestProperty("Accept-Encoding", "identity")
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile")
+            var n = 0
+            c.inputStream.use { i ->
+                val b = ByteArray(16384)
+                while (n < minBytes) { val r = i.read(b); if (r < 0) break; n += r }
+            }
+            n >= minBytes
+        } catch (e: Throwable) { false }
+        if (!get("https://ya.ru/", 1)) return null
+        val ext = get("https://www.google.com/?hl=en", 40000) ||
+            get("https://144-31-13-68.sslip.io:8443/geo/geoip.dat", 60000)
+        return !ext
+    }
+}
+
+private fun vpnUpCtx(ctx: Context): Boolean {
+    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+    return cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
+}
+
+private fun myNotify(ctx: Context, id: Int, title: String, text: String) {
+    try {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(
+            android.app.NotificationChannel("myvpn_acct", "MyVPN: подписка и связь", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        val pi = android.app.PendingIntent.getActivity(ctx, id, Intent(ctx, HomeActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = androidx.core.app.NotificationCompat.Builder(ctx, "myvpn_acct")
+            .setSmallIcon(com.v2ray.ang.R.drawable.ic_stat_name)
+            .setContentTitle(title).setContentText(text)
+            .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(pi).setAutoCancel(true).build()
+        nm.notify(id, n)
+    } catch (e: Throwable) { }
+}
+
+private fun daysLeft(left: Long): Long = if (left <= 0) 0 else (left + 86399) / 86400
+
+/** Напоминания о сроке и новые объявления — по одному разу. */
+private fun acctNotify(ctx: Context, j: org.json.JSONObject, prefs: android.content.SharedPreferences) {
+    val sent = HashSet(prefs.getStringSet("n_sent", emptySet()) ?: emptySet())
+    val exp = j.optLong("expires"); val left = j.optLong("left")
+    fun once(key: String, block: () -> Unit) { if (sent.add(key)) block() }
+    when {
+        left <= 0 -> once("x$exp") { myNotify(ctx, 7701, "Подписка MyVPN закончилась", "Продлите подписку, чтобы VPN снова заработал. Откройте приложение → «Продлить».") }
+        left <= 86400 -> once("1$exp") { myNotify(ctx, 7701, "Завтра заканчивается подписка", "Подписка MyVPN заканчивается через 1 день. Откройте приложение → «Продлить».") }
+        left <= 3 * 86400 -> once("3$exp") { myNotify(ctx, 7701, "Скоро конец подписки", "Подписка MyVPN заканчивается через ${daysLeft(left)} дн. Продлите заранее, чтобы не остаться без связи.") }
+    }
+    val ann = j.optJSONArray("ann")
+    if (ann != null) for (i in 0 until ann.length()) {
+        val a = ann.optJSONObject(i) ?: continue
+        once("a" + a.optString("id")) { myNotify(ctx, 7710 + i, "📢 MyVPN", a.optString("text")) }
+    }
+    prefs.edit().putStringSet("n_sent", sent).apply()
+}
+
+/** Шаг авторежима: 2 одинаковых результата подряд → переключение. Возвращает текст для показа. */
+private fun jamStep(ctx: Context, prefs: android.content.SharedPreferences): String? {
+    if (!prefs.getBoolean("jam_auto", true)) return null
+    val r = Acct.jamCheck(ctx) ?: return null
+    val cur = if (r) 1 else 0
+    val last = prefs.getInt("jam_last", -1)
+    prefs.edit().putInt("jam_last", cur).apply()
+    if (last != cur) return null
+    val variant = try { org.json.JSONObject(prefs.getString("acct", "{}") ?: "{}").optString("jam", "антиглушилка") } catch (e: Throwable) { "антиглушилка" }
+    val list = Engine.servers()
+    if (list.isEmpty()) return null
+    val sel = Engine.selected()
+    val on = prefs.getBoolean("jam_on", false)
+    if (r && !on) {
+        val target = list.firstOrNull { it.remarks.contains(variant) } ?: list.firstOrNull { it.remarks.contains("антиглушилка") } ?: return null
+        prefs.edit().putBoolean("jam_on", true).putString("jam_prev", sel ?: "").apply()
+        if (target.guid != sel) { Engine.select(target.guid); Engine.restart(ctx) }
+        return "Обнаружены ограничения связи — включили «$variant»"
+    }
+    if (!r && on) {
+        val prev = prefs.getString("jam_prev", "") ?: ""
+        prefs.edit().putBoolean("jam_on", false).apply()
+        if (prev.isNotEmpty() && prev != sel && list.any { it.guid == prev }) { Engine.select(prev); Engine.restart(ctx) }
+        return "Ограничения сняты — вернули обычное подключение"
+    }
+    return null
+}
+
+/** Фоновая работа раз в 15 минут: сведения о подписке, напоминания, авторежим глушилки. */
+class MyVpnWorker(ctx: Context, p: androidx.work.WorkerParameters) : androidx.work.Worker(ctx, p) {
+    override fun doWork(): Result {
+        val ctx = applicationContext
+        val prefs = ctx.getSharedPreferences("myvpn_ui", Context.MODE_PRIVATE)
+        try {
+            if (System.currentTimeMillis() - prefs.getLong("acct_at", 0L) > 3 * 3600_000L) {
+                val j = Acct.fetch()
+                if (j != null) {
+                    prefs.edit().putString("acct", j.toString()).putLong("acct_at", System.currentTimeMillis()).apply()
+                    acctNotify(ctx, j, prefs)
+                }
+            }
+            if (vpnUpCtx(ctx)) {
+                val m = jamStep(ctx, prefs)
+                if (m != null) myNotify(ctx, 7702, "MyVPN", m)
+            }
+        } catch (e: Throwable) { }
+        return Result.success()
+    }
+}
+
 private class Srv(val guid: String, val remarks: String, val host: String?, val port: Int?) {
     val code: String
     val name: String
@@ -398,6 +541,13 @@ class HomeActivity : AppCompatActivity() {
     private lateinit var ipTv: TextView
     private lateinit var diagTv: TextView
     private lateinit var listBox: LinearLayout
+    private lateinit var annBox: LinearLayout
+    private lateinit var acctCard: LinearLayout
+    private lateinit var acctDays: TextView
+    private lateinit var acctSub: TextView
+    private lateinit var acctBar: FrameLayout
+    private lateinit var acctFill: View
+    private lateinit var renewBtn: TextView
     private lateinit var autoSub: TextView
     private lateinit var pingAge: TextView
     private lateinit var search: EditText
@@ -414,6 +564,7 @@ class HomeActivity : AppCompatActivity() {
     private lateinit var checksAge: TextView
 
     private var running = false
+    private var jamBusy = false
     private var starting = false
     private var lastRx = -1L
     private var lastTx = -1L
@@ -433,6 +584,14 @@ class HomeActivity : AppCompatActivity() {
         pool.execute { Engine.copyGeo(this) }
         Engine.warmUp(this)
         applyRuRouting()
+        try {
+            val req = androidx.work.PeriodicWorkRequestBuilder<MyVpnWorker>(15, java.util.concurrent.TimeUnit.MINUTES).build()
+            androidx.work.WorkManager.getInstance(applicationContext)
+                .enqueueUniquePeriodicWork("myvpn_acct", androidx.work.ExistingPeriodicWorkPolicy.KEEP, req)
+        } catch (e: Throwable) { }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            try { requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 55) } catch (e: Throwable) { }
+        }
         if (System.currentTimeMillis() - prefs.getLong("subs_at", 0) > 6 * 3600_000L) refreshSubs(false)
         ui.postDelayed({ checkUpdate(false) }, 3000)
         val stamp = try { packageManager.getPackageInfo(packageName, 0).lastUpdateTime } catch (e: Throwable) { 0L }
@@ -459,7 +618,7 @@ class HomeActivity : AppCompatActivity() {
         show(0)
     }
 
-    override fun onResume() { super.onResume(); reloadServers(); ui.post(tick) }
+    override fun onResume() { super.onResume(); reloadServers(); ui.post(tick); renderAcct(); refreshAcct(false) }
     override fun onPause() { super.onPause(); ui.removeCallbacks(tick) }
 
     @Deprecated("Deprecated in Java")
@@ -524,6 +683,8 @@ class HomeActivity : AppCompatActivity() {
             }, lp(0, -2, 0, 1f))
             addView(squareBtn(I_BELL) { openEngine() })
         })
+        annBox = vcol(8)
+        c.addView(annBox, lp(top = 10))
         pillDot = View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)) }
         pill = text("", 13f, AMBER, 1)
         pillBox = hrow(8).apply {
@@ -550,6 +711,24 @@ class HomeActivity : AppCompatActivity() {
             addView(vcol(4).apply { gravity = Gravity.END; addView(srvBars); addView(srvPing) })
             setOnClickListener { show(1) }
         }, lp(top = 22))
+
+        acctDays = text("", 15f, TXT, 1)
+        acctSub = text("", 12f, MUTED)
+        acctFill = View(this).apply { background = box(ACC, 999) }
+        acctBar = FrameLayout(this).apply { background = box(LINE, 999); addView(acctFill, FrameLayout.LayoutParams(0, -1)) }
+        renewBtn = text("Продлить", 13f, BG, 2).apply {
+            gravity = Gravity.CENTER; background = box(ACC, 12); setPadding(dp(14), dp(8), dp(14), dp(8))
+            setOnClickListener { renew() }
+        }
+        acctCard = vcol(8).apply {
+            background = box(CARD, 18, 1, LINE); setPadding(dp(16), dp(14), dp(16), dp(14)); visibility = View.GONE
+            addView(hrow(10).apply {
+                addView(vcol(2).apply { addView(acctDays); addView(acctSub) }, lp(0, -2, 0, 1f))
+                addView(renewBtn)
+            })
+            addView(acctBar, lp(-1, dp(6)))
+        }
+        c.addView(acctCard, lp(top = 12))
 
         downTv = text("—", 20f, TXT, 1); upTv = text("—", 20f, TXT, 1)
         downSpark = Spark(this, ACC); upSpark = Spark(this, VIOLET)
@@ -818,6 +997,9 @@ class HomeActivity : AppCompatActivity() {
         c.addView(item(I_PULSE, "Маршрутизация", "Российские сайты — напрямую", VIOLET) { show(2) })
         c.addView(item(I_GLOBE, "Обновить серверы", "Получить новые страны и способы подключения", ACC) { refreshSubs(true) })
         c.addView(item(I_BOLT, "Обновления", "Проверить новую версию", ACC) { checkUpdate(true) })
+        c.addView(item(I_USER, "Пригласить друга", "Бонусные дни за каждого друга", VIOLET) { inviteDialog() })
+        c.addView(item(I_PULSE, "Мой трафик", "Сколько потрачено и какие сервисы", ACC) { trafficDialog() })
+        c.addView(item(I_SHIELD, "Авторежим глушилки", "Сам включает защиту при белых списках", AMBER) { jamDialog() })
         c.addView(item(I_GEAR, "Расширенные настройки", "Для опытных пользователей", SOFT) { openEngine() })
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Throwable) { "" }
         c.addView(text("Версия $ver · сборка ${BUILD_NO % 100000}", 12f, MUTED).apply { gravity = Gravity.CENTER }, lp(top = 10))
@@ -1065,8 +1247,118 @@ class HomeActivity : AppCompatActivity() {
                 }
                 reloadServers()
                 if (manual) toast(if (n < 0) "Не удалось обновить — проверьте интернет" else "Серверы обновлены: ${list.size}")
+                refreshAcct(true)
             }
         }
+    }
+
+    // ---------- подписка, объявления, друзья ----------
+    private fun acct(): org.json.JSONObject? = try {
+        val t = prefs.getString("acct", null); if (t == null) null else org.json.JSONObject(t)
+    } catch (e: Throwable) { null }
+
+    private fun refreshAcct(force: Boolean) {
+        if (!force && System.currentTimeMillis() - prefs.getLong("acct_at", 0L) < 10 * 60_000L) return
+        pool.execute {
+            val j = Acct.fetch()
+            if (j != null) {
+                prefs.edit().putString("acct", j.toString()).putLong("acct_at", System.currentTimeMillis()).apply()
+                acctNotify(applicationContext, j, prefs)
+            }
+            ui.post { if (!isFinishing) renderAcct() }
+        }
+    }
+
+    private fun renderAcct() {
+        if (!::acctCard.isInitialized) return
+        val j = acct()
+        if (j == null) { acctCard.visibility = View.GONE; annBox.removeAllViews(); return }
+        acctCard.visibility = View.VISIBLE
+        val left = j.optLong("left") - (System.currentTimeMillis() / 1000 - j.optLong("now", System.currentTimeMillis() / 1000))
+        val d = daysLeft(left)
+        val color = when { left <= 0 || j.optBoolean("disabled") -> CORAL; left <= 3 * 86400 -> AMBER; else -> ACC }
+        acctDays.text = when {
+            j.optBoolean("disabled") -> "Подписка приостановлена"
+            left <= 0 -> "Подписка закончилась"
+            j.optBoolean("trial") -> "Тест · осталось $d дн."
+            else -> "Осталось $d дн."
+        }
+        acctDays.setTextColor(color)
+        val exp = java.text.SimpleDateFormat("d MMMM yyyy", Locale("ru")).format(java.util.Date(j.optLong("expires") * 1000))
+        acctSub.text = "до $exp · 📱 телефоны: ${j.optInt("online")} из ${j.optInt("limit", 4)}"
+        acctFill.background = box(color, 999)
+        val f = (left.toDouble() / (30.0 * 86400)).coerceIn(0.0, 1.0)
+        acctBar.post { acctFill.layoutParams = FrameLayout.LayoutParams((acctBar.width * f).toInt(), -1); acctFill.requestLayout() }
+        renewBtn.text = if (left <= 3 * 86400) "Продлить" else "Продлить"
+        // объявления
+        annBox.removeAllViews()
+        val hidden = prefs.getStringSet("ann_hidden", emptySet()) ?: emptySet()
+        val ann = j.optJSONArray("ann")
+        if (ann != null) for (i in 0 until ann.length()) {
+            val a = ann.optJSONObject(i) ?: continue
+            val id = a.optString("id")
+            if (id in hidden) continue
+            annBox.addView(hrow(10).apply {
+                background = box(Color.parseColor("#231C3D"), 16, 1, Color.parseColor("#3D3270")); setPadding(dp(14), dp(12), dp(10), dp(12))
+                addView(text("📢 " + a.optString("text"), 13f, TXT), lp(0, -2, 0, 1f))
+                addView(text("✕", 16f, MUTED, 1).apply {
+                    setPadding(dp(8), 0, dp(4), 0)
+                    setOnClickListener {
+                        prefs.edit().putStringSet("ann_hidden", HashSet(hidden) + id).apply(); renderAcct()
+                    }
+                })
+            })
+        }
+    }
+
+    private fun renew() {
+        val j = acct()
+        val wa = (j?.optString("wa") ?: "").filter { it.isDigit() }
+        if (wa.isEmpty()) { toast("Напишите продавцу, чтобы продлить подписку"); return }
+        val msg = j?.optString("renew_text") ?: "Хочу продлить MyVPN"
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/$wa?text=" + android.net.Uri.encode(msg))))
+        } catch (e: Throwable) { toast("Не удалось открыть WhatsApp") }
+    }
+
+    private fun inviteDialog() {
+        val r = acct()?.optJSONObject("ref")
+        if (r == null || r.optString("code").isEmpty()) { toast("Сначала добавьте подписку MyVPN"); refreshAcct(true); return }
+        val code = r.optString("code"); val link = r.optString("link"); val bonus = r.optInt("bonus", 7)
+        AlertDialog.Builder(this)
+            .setTitle("🎁 Пригласите друга")
+            .setMessage("За каждого друга, который подключится, вы получите +$bonus дн. бесплатно.\n\nВаш код: $code\nПриглашено друзей: ${r.optInt("count")}\n\nОтправьте другу ссылку — там приложение и кнопка для подключения.")
+            .setPositiveButton("Поделиться") { _, _ ->
+                val t = "Пользуюсь MyVPN — YouTube, Instagram и Telegram работают, а при отключениях интернета есть антиглушилка. Подключайся по моей ссылке: $link"
+                try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), "Пригласить друга")) } catch (e: Throwable) { }
+            }
+            .setNegativeButton("Закрыть", null).show()
+    }
+
+    private fun trafficDialog() {
+        val j = acct()
+        if (j == null) { toast("Сначала добавьте подписку MyVPN"); refreshAcct(true); return }
+        val b = j.optLong("traffic30")
+        val gb = if (b >= 1_073_741_824L) String.format(Locale("ru"), "%.1f ГБ", b / 1_073_741_824.0) else "${b / 1_048_576} МБ"
+        val sb = StringBuilder("За 30 дней: $gb\n")
+        val s = j.optJSONArray("services30")
+        if (s != null && s.length() > 0) {
+            sb.append("\nЧаще всего через VPN:\n")
+            for (i in 0 until s.length()) { val x = s.optJSONArray(i) ?: continue; sb.append("• ${x.optString(0)} — ${x.optInt(1)}%\n") }
+        }
+        sb.append("\nКрупные российские сервисы идут напрямую и здесь не считаются.")
+        AlertDialog.Builder(this).setTitle("📊 Мой трафик").setMessage(sb.toString()).setPositiveButton("ОК", null).show()
+    }
+
+    private fun jamDialog() {
+        val on = prefs.getBoolean("jam_auto", true)
+        AlertDialog.Builder(this)
+            .setTitle("🛡️ Авторежим глушилки")
+            .setMessage("Когда оператор включает белые списки (Яндекс открывается, а остальной интернет — нет), приложение само переключается на сервер-антиглушилку. Когда ограничения снимают — возвращается обратно.\n\nСейчас: " + (if (on) "включён" else "выключен"))
+            .setPositiveButton(if (on) "Выключить" else "Включить") { _, _ ->
+                prefs.edit().putBoolean("jam_auto", !on).apply(); toast(if (on) "Авторежим выключен" else "Авторежим включён")
+            }
+            .setNegativeButton("Закрыть", null).show()
     }
 
     private fun vpnUp(): Boolean {
@@ -1217,7 +1509,7 @@ class HomeActivity : AppCompatActivity() {
             if (up && prefs.getLong("since", 0L) == 0L) prefs.edit().putLong("since", System.currentTimeMillis()).apply()
             power.on = running
             power.label = if (running) timerText() else if (starting) "…" else "Старт"
-            pill.text = if (running) "Защищено · антиглушилка активна" else if (starting) "Подключение…" else "Не защищено"
+            pill.text = if (running && prefs.getBoolean("jam_on", false)) "Защищено · режим глушилки" else if (running) "Защищено · антиглушилка активна" else if (starting) "Подключение…" else "Не защищено"
             val pc = if (running) ACC else AMBER
             pill.setTextColor(pc); pillDot.background = box(pc, 999)
             pillBox.background = box(if (running) ACC_BG else Color.parseColor("#2A1E12"), 999)
@@ -1238,6 +1530,13 @@ class HomeActivity : AppCompatActivity() {
             netText.text = if (running) "Защищённое соединение работает даже когда оператор включает белые списки."
                            else "Включите VPN — приложение само выберет обходной маршрут, если оператор включит белые списки."
             tickN++
+            if (running && !jamBusy && tickN % 60 == 30) {
+                jamBusy = true
+                pool.execute {
+                    val m = try { jamStep(applicationContext, prefs) } catch (e: Throwable) { null }
+                    ui.post { jamBusy = false; if (m != null) { toast(m); myNotify(this@HomeActivity, 7702, "MyVPN", m); reloadServers() } }
+                }
+            }
             if (running && tickN % 15 == 0) refreshOnline()
             ui.postDelayed(this, 1000)
         }
