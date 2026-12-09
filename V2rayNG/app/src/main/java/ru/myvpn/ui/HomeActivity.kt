@@ -143,18 +143,16 @@ private object Engine {
     /** Добавляет подписку и сразу загружает серверы. Возвращает число серверов или -1 (причина в lastErr). */
     fun addSubscription(url: String): Int {
         lastErr = ""
-        val subId = java.util.UUID.randomUUID().toString().replace("-", "")
-        var saved = false
-        for (cn in SUBITEM) {
-            try {
-                val cls = Class.forName(cn)
-                val item = cls.getDeclaredConstructor().newInstance()
-                cls.getMethod("setRemarks", String::class.java).invoke(item, "MyVPN")
-                cls.getMethod("setUrl", String::class.java).invoke(item, url)
-                saved = call(MMKV, listOf("encodeSubscription"), subId, item).ok
-                if (saved) break
-            } catch (e: Throwable) { }
-        }
+        val exist = try {
+            com.v2ray.ang.handler.MmkvManager.decodeSubscriptions().firstOrNull { it.subscription.url.trim() == url.trim() }
+        } catch (e: Throwable) { null }
+        val subId = exist?.guid ?: java.util.UUID.randomUUID().toString().replace("-", "")
+        try {
+            val item = exist?.subscription ?: com.v2ray.ang.dto.entities.SubscriptionItem()
+            item.remarks = "MyVPN"; item.url = url.trim(); item.enabled = true
+            item.autoUpdate = true; item.allowInsecureUrl = true
+            com.v2ray.ang.handler.MmkvManager.encodeSubscription(subId, item)
+        } catch (e: Throwable) { lastErr = "подписка: ${e.javaClass.simpleName}"; return -1 }
         val body = try {
             val c = URL(url).openConnection() as HttpURLConnection
             c.connectTimeout = 10000; c.readTimeout = 15000
@@ -164,11 +162,37 @@ private object Engine {
             c.inputStream.bufferedReader().use { it.readText() }.trim()
         } catch (e: Throwable) { lastErr = "сеть: ${e.javaClass.simpleName} ${e.message?.take(50) ?: ""}"; return -1 }
         val text = if (body.contains("://")) body else try { String(Base64.decode(body, Base64.DEFAULT)) } catch (e: Throwable) { body }
-        val before = (call(MMKV, listOf("decodeAllServerList")).v as? List<*>)?.size ?: 0
-        val r = call(CONFIG, listOf("importBatchConfig"), text, if (saved) subId else "", false)
-        if (!r.ok) { lastErr = "импорт не сработал"; return -1 }
-        val after = (call(MMKV, listOf("decodeAllServerList")).v as? List<*>)?.size ?: 0
-        return maxOf(after - before, 0)
+        val r = try { com.v2ray.ang.handler.AngConfigManager.importBatchConfig(text, subId, false) } catch (e: Throwable) { null }
+        if (r == null || r.first <= 0) { lastErr = "импорт не сработал"; return -1 }
+        removeOrphans()
+        return r.first
+    }
+
+    /** Старые серверы MyVPN, добавленные до ui13 без подписки, — убираем, чтобы не было дублей. */
+    fun removeOrphans() {
+        try {
+            val mm = com.v2ray.ang.handler.MmkvManager
+            for (g in mm.decodeAllServerList()) {
+                val p = mm.decodeServerConfig(g) ?: continue
+                if (p.subscriptionId.isEmpty() && p.server == "185.237.186.21" && p.remarks.startsWith("🇳🇱")) mm.removeServer(g)
+            }
+        } catch (e: Throwable) { }
+    }
+
+    /** Обновить все подписки. Возвращает число серверов или -1. */
+    fun refreshSubsNow(): Int {
+        return try {
+            val mm = com.v2ray.ang.handler.MmkvManager
+            for (c in mm.decodeSubscriptions()) {
+                val it = c.subscription
+                if (it.url.startsWith("http://") && (!it.allowInsecureUrl || !it.autoUpdate)) {
+                    it.allowInsecureUrl = true; it.autoUpdate = true; mm.encodeSubscription(c.guid, it)
+                }
+            }
+            val r = com.v2ray.ang.handler.AngConfigManager.updateConfigViaSubAll()
+            removeOrphans()
+            if (r.successCount == 0 && r.failureCount > 0) -1 else r.configCount
+        } catch (e: Throwable) { -1 }
     }
 
     /** Своё приложение v2rayNG исключает из VPN, поэтому проверки идём через его локальный SOCKS. */
@@ -409,6 +433,7 @@ class HomeActivity : AppCompatActivity() {
         pool.execute { Engine.copyGeo(this) }
         Engine.warmUp(this)
         applyRuRouting()
+        if (System.currentTimeMillis() - prefs.getLong("subs_at", 0) > 6 * 3600_000L) refreshSubs(false)
         ui.postDelayed({ checkUpdate(false) }, 3000)
         val stamp = try { packageManager.getPackageInfo(packageName, 0).lastUpdateTime } catch (e: Throwable) { 0L }
         if (prefs.getLong("warm", -1L) != stamp) {
@@ -645,6 +670,8 @@ class HomeActivity : AppCompatActivity() {
                     addView(hrow(6).apply {
                         addView(text(s.name, 14f, TXT, 1))
                         if (s.city.isNotEmpty()) addView(text("· ${s.city}", 14f, MUTED))
+                        val tail = s.remarks.substringAfter("·", "").trim()
+                        if (tail.isNotEmpty() && s.city.isEmpty()) addView(text("· $tail", 14f, ACC))
                         if (fav.contains(s.guid)) addView(text("★", 13f, AMBER))
                     })
                     addView(text(if (isSel) "выбрано · защищённое соединение" else "защищённое соединение", 11f, MUTED))
@@ -789,6 +816,7 @@ class HomeActivity : AppCompatActivity() {
         }
         c.addView(item(I_GLOBE, "Добавить подписку", "Вставить ссылку MyVPN", ACC) { subDialog() })
         c.addView(item(I_PULSE, "Маршрутизация", "Российские сайты — напрямую", VIOLET) { show(2) })
+        c.addView(item(I_GLOBE, "Обновить серверы", "Получить новые страны и способы подключения", ACC) { refreshSubs(true) })
         c.addView(item(I_BOLT, "Обновления", "Проверить новую версию", ACC) { checkUpdate(true) })
         c.addView(item(I_GEAR, "Расширенные настройки", "Для опытных пользователей", SOFT) { openEngine() })
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Throwable) { "" }
@@ -1018,6 +1046,27 @@ class HomeActivity : AppCompatActivity() {
             prefs.edit().putInt("ru_routing_v", RU_ROUTING_VER).apply()
             if (vpnUp()) Engine.restart(this)
         } catch (e: Throwable) { }
+    }
+
+    // ---------- обновление серверов ----------
+    private fun refreshSubs(manual: Boolean) {
+        if (manual) toast("Обновляю серверы…")
+        val selRemarks = current()?.remarks
+        pool.execute {
+            val n = Engine.refreshSubsNow()
+            ui.post {
+                if (isFinishing) return@post
+                if (n >= 0) prefs.edit().putLong("subs_at", System.currentTimeMillis()).apply()
+                val list = Engine.servers()
+                val sel = Engine.selected()
+                if (list.isNotEmpty() && list.none { it.guid == sel }) {
+                    val pick = list.firstOrNull { it.remarks == selRemarks } ?: list.first()
+                    Engine.select(pick.guid)
+                }
+                reloadServers()
+                if (manual) toast(if (n < 0) "Не удалось обновить — проверьте интернет" else "Серверы обновлены: ${list.size}")
+            }
+        }
     }
 
     private fun vpnUp(): Boolean {
