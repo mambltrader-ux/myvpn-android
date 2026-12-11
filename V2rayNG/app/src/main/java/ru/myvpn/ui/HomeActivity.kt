@@ -141,7 +141,8 @@ private object Engine {
     var lastErr = ""
 
     /** Добавляет подписку и сразу загружает серверы. Возвращает число серверов или -1 (причина в lastErr). */
-    fun addSubscription(url: String): Int {
+    fun addSubscription(url0: String): Int {
+        val url = withDev(url0)
         lastErr = ""
         val exist = try {
             com.v2ray.ang.handler.MmkvManager.decodeSubscriptions().firstOrNull { it.subscription.url.trim() == url.trim() }
@@ -158,7 +159,11 @@ private object Engine {
             c.connectTimeout = 10000; c.readTimeout = 15000
             c.setRequestProperty("User-Agent", "v2rayNG/MyVPN")
             val code = c.responseCode
-            if (code != 200) { lastErr = "сервер ответил $code"; return -1 }
+            if (code != 200) {
+                lastErr = "сервер ответил $code"
+                if (code == 403) try { com.v2ray.ang.handler.MmkvManager.removeSubscription(subId) } catch (e: Throwable) { }
+                return -1
+            }
             c.inputStream.bufferedReader().use { it.readText() }.trim()
         } catch (e: Throwable) { lastErr = "сеть: ${e.javaClass.simpleName} ${e.message?.take(50) ?: ""}"; return -1 }
         val text = if (body.contains("://")) body else try { String(Base64.decode(body, Base64.DEFAULT)) } catch (e: Throwable) { body }
@@ -243,6 +248,20 @@ private object Acct {
         return changed
     }
 
+    /** Уже добавленные подписки MyVPN переводим на «свой ключ для телефона». */
+    fun addDevToSubs(): Boolean {
+        var changed = false
+        try {
+            val mm = com.v2ray.ang.handler.MmkvManager
+            for (c in mm.decodeSubscriptions()) {
+                val it = c.subscription
+                val u = withDev(it.url.trim())
+                if (u != it.url.trim()) { it.url = u; it.allowInsecureUrl = true; it.autoUpdate = true; mm.encodeSubscription(c.guid, it); changed = true }
+            }
+        } catch (e: Throwable) { }
+        return changed
+    }
+
     /** Перебирает все подписки (новые первыми) и берёт ту, по которой сервер отвечает. */
     fun fetch(): org.json.JSONObject? {
         for (u in subUrls()) {
@@ -307,6 +326,20 @@ private fun myNotify(ctx: Context, id: Int, title: String, text: String) {
             .setContentIntent(pi).setAutoCancel(true).build()
         nm.notify(id, n)
     } catch (e: Throwable) { }
+}
+
+// ---------- телефон: свой ключ на каждый телефон ----------
+private var DEV_ID = ""
+private var DEV_MODEL = ""
+private fun initDev(ctx: Context) {
+    if (DEV_ID.isEmpty()) DEV_ID = try { android.provider.Settings.Secure.getString(ctx.contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: "" } catch (e: Throwable) { "" }
+    DEV_MODEL = (Build.MANUFACTURER + " " + Build.MODEL).take(30)
+}
+private fun isOurSub(url: String) = url.contains("/s/") && (url.contains("://mysvyaz05.ru") || url.contains("://185.237.186.21"))
+/** К ссылке подписки MyVPN добавляем номер телефона — сервер выдаёт этому телефону его собственный ключ. */
+private fun withDev(url: String): String {
+    if (DEV_ID.isEmpty() || !isOurSub(url) || url.contains("d=")) return url
+    return url + (if (url.contains("?")) "&" else "?") + "d=" + DEV_ID + "&m=" + java.net.URLEncoder.encode(DEV_MODEL, "UTF-8")
 }
 
 private fun daysLeft(left: Long): Long = if (left <= 0) 0 else (left + 86399) / 86400
@@ -384,6 +417,7 @@ class MyVpnWorker(ctx: Context, p: androidx.work.WorkerParameters) : androidx.wo
     override fun doWork(): Result {
         val ctx = applicationContext
         val prefs = ctx.getSharedPreferences("myvpn_ui", Context.MODE_PRIVATE)
+        initDev(ctx)
         try {
             if (System.currentTimeMillis() - prefs.getLong("acct_at", 0L) > 3 * 3600_000L) {
                 val j = Acct.fetch()
@@ -633,7 +667,9 @@ class HomeActivity : AppCompatActivity() {
         pool.execute { Engine.copyGeo(this) }
         Engine.warmUp(this)
         applyRuRouting()
+        initDev(this)
         if (Acct.migrateSubsToDomain()) prefs.edit().putLong("subs_at", 0L).putLong("acct_at", 0L).apply()
+        if (Acct.addDevToSubs()) prefs.edit().putLong("subs_at", 0L).apply()
         try {
             val req = androidx.work.PeriodicWorkRequestBuilder<MyVpnWorker>(15, java.util.concurrent.TimeUnit.MINUTES).build()
             androidx.work.WorkManager.getInstance(applicationContext)
@@ -1125,6 +1161,7 @@ class HomeActivity : AppCompatActivity() {
             val n = Engine.addSubscription(url)
             ui.post {
                 reloadServers()
+                if (n < 0 && Engine.lastErr.contains("403")) { limitDialog(); return@post }
                 if (n < 0) {
                     if (Engine.lastErr.startsWith("сеть") || Engine.lastErr.startsWith("сервер")) {
                         toast("Не загрузилось (${Engine.lastErr}). Проверьте ссылку")
@@ -1351,7 +1388,7 @@ class HomeActivity : AppCompatActivity() {
         }
         acctDays.setTextColor(color)
         val exp = java.text.SimpleDateFormat("d MMMM yyyy", Locale("ru")).format(java.util.Date(j.optLong("expires") * 1000))
-        acctSub.text = "до $exp · 📱 телефоны: ${j.optInt("online")} из ${j.optInt("limit", 4)}"
+        acctSub.text = "до $exp · 📱 телефоны: ${if (j.has("phones")) j.optInt("phones") else j.optInt("online")} из ${j.optInt("limit", 4)}"
         acctFill.background = box(color, 999)
         val f = (left.toDouble() / (30.0 * 86400)).coerceIn(0.0, 1.0)
         acctBar.post { acctFill.layoutParams = FrameLayout.LayoutParams((acctBar.width * f).toInt(), -1); acctFill.requestLayout() }
@@ -1516,6 +1553,13 @@ class HomeActivity : AppCompatActivity() {
                 b.show()
             }
         }
+    }
+
+    private fun limitDialog() {
+        AlertDialog.Builder(this).setTitle("📱 Лимит телефонов")
+            .setMessage("На этой подписке уже подключено максимальное число телефонов.\n\nЧтобы подключить этот телефон, попросите продавца освободить место или купите отдельную подписку.")
+            .setPositiveButton("Купить") { _, _ -> renew() }
+            .setNegativeButton("ОК", null).show()
     }
 
     private fun clearOrder() = prefs.edit().remove("order").remove("order_code").remove("order_title").remove("order_notified").apply()
