@@ -668,7 +668,7 @@ class HomeActivity : AppCompatActivity() {
         show(0)
     }
 
-    override fun onResume() { super.onResume(); reloadServers(); ui.post(tick); renderAcct(); refreshAcct(false); checkOrder() }
+    override fun onResume() { super.onResume(); reloadServers(); ui.post(tick); renderAcct(); refreshAcct(false); checkOrder(); autoTrial() }
     override fun onPause() { super.onPause(); ui.removeCallbacks(tick) }
 
     @Deprecated("Deprecated in Java")
@@ -1333,8 +1333,9 @@ class HomeActivity : AppCompatActivity() {
                 renewBtn.text = "Заявка"
             } else {
                 acctDays.text = if (servers.isEmpty()) "Подписки пока нет" else "Подписка MyVPN"; acctDays.setTextColor(TXT)
-                acctSub.text = "1, 3, 6 месяцев или год · дешевле при оплате сразу"
-                renewBtn.text = "Купить"
+                val tu = prefs.getBoolean("trial_used", false)
+                acctSub.text = if (tu) "1, 3, 6 месяцев или год · дешевле при оплате сразу" else "Попробуйте бесплатно или купите подписку"
+                renewBtn.text = if (tu) "Купить" else "Попробовать"
             }
             return
         }
@@ -1401,8 +1402,11 @@ class HomeActivity : AppCompatActivity() {
             "${o.optString("title")} — ${rub(o.optInt("price"))}" +
                 (if (save > 0) "\n     выгода ${rub(save)} (−${o.optInt("pct")}%) · ${rub(o.optInt("per_month"))}/мес" else "")
         }.toTypedArray()
+        val td = p.optInt("trial")
+        val withTrial = td > 0 && acct() == null && !prefs.getBoolean("trial_used", false)
+        val items = if (withTrial) arrayOf("🎁 Бесплатно на $td ${dn(td)} — попробовать") + labels else labels
         AlertDialog.Builder(this).setTitle(if (acct() != null) "Продлить подписку" else "Купить подписку")
-            .setItems(labels) { _, i -> payDialog(plans[i], p) }
+            .setItems(items) { _, i -> if (withTrial && i == 0) startTrial(true) else payDialog(plans[if (withTrial) i - 1 else i], p) }
             .setNegativeButton("Отмена", null).show()
     }
 
@@ -1435,7 +1439,7 @@ class HomeActivity : AppCompatActivity() {
     private fun submitOrder(o: org.json.JSONObject, name: String, p: org.json.JSONObject) {
         val dev = try { android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: "" } catch (e: Throwable) { "" }
         val body = org.json.JSONObject().put("days", o.optInt("days")).put("name", name).put("dev", dev)
-            .put("tok", acct()?.optString("tok") ?: "")
+            .put("tok", acct()?.optString("tok")?.takeIf { it.isNotEmpty() } ?: prefs.getString("my_tok", "") ?: "")
         toast("Отправляю заявку…")
         pool.execute {
             val r = Pay.post("/buy", body)
@@ -1471,6 +1475,47 @@ class HomeActivity : AppCompatActivity() {
             catch (e: Throwable) { toast("Не удалось открыть WhatsApp") }
         }
         b.show()
+    }
+
+    private fun dn(n: Int) = if (n % 10 == 1 && n % 100 != 11) "день" else if (n % 10 in 2..4 && n % 100 !in 12..14) "дня" else "дней"
+
+    /** Первый запуск без подписки — сразу выдаём бесплатный тест. */
+    private fun autoTrial() {
+        if (prefs.getBoolean("trial_tried", false) || acct() != null || servers.isNotEmpty() || prefs.getString("order", null) != null) return
+        prefs.edit().putBoolean("trial_tried", true).apply()
+        startTrial(false)
+    }
+
+    private fun startTrial(manual: Boolean) {
+        val dev = try { android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: "" } catch (e: Throwable) { "" }
+        val body = org.json.JSONObject().put("dev", dev).put("model", (Build.MANUFACTURER + " " + Build.MODEL).take(30))
+        if (manual) toast("Подключаю бесплатный тест…")
+        pool.execute {
+            val r = Pay.post("/trial", body)
+            ui.post {
+                if (isFinishing) return@post
+                if (r == null) {
+                    if (manual) toast("Нет связи с сервером, попробуйте ещё раз") else prefs.edit().putBoolean("trial_tried", false).apply()
+                    return@post
+                }
+                if (!r.optBoolean("ok")) { if (manual) toast(r.optString("error", "Тест недоступен")); return@post }
+                val days = r.optInt("days", 4)
+                prefs.edit().putBoolean("trial_used", true).putString("my_tok", r.optString("tok")).apply()
+                if (r.optBoolean("active")) addSub(r.optString("link"))
+                val b = AlertDialog.Builder(this)
+                if (!r.optBoolean("again")) {
+                    b.setTitle("🎁 $days ${dn(days)} бесплатно")
+                        .setMessage("Вам подключён бесплатный доступ на $days ${dn(days)}.\n\nЧерез пару секунд нажмите большую кнопку, чтобы включить VPN.\n\nПонравится — купите подписку кнопкой «Продлить» на главном экране.")
+                        .setPositiveButton("Отлично", null)
+                } else if (r.optBoolean("active")) {
+                    b.setTitle("Тест уже подключён").setMessage("На этом телефоне уже есть бесплатный тест — вернули его.").setPositiveButton("ОК", null)
+                } else {
+                    b.setTitle("Тест уже был").setMessage("На этом телефоне бесплатный тест уже использован. Купите подписку — это займёт пару минут.")
+                        .setPositiveButton("Купить") { _, _ -> renew() }.setNegativeButton("Позже", null)
+                }
+                b.show()
+            }
+        }
     }
 
     private fun clearOrder() = prefs.edit().remove("order").remove("order_code").remove("order_title").remove("order_notified").apply()
