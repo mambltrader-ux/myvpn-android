@@ -1,4 +1,4 @@
 package ru.myvpn.ui
 
 /** Номер сборки — для автообновления. */
-const val BUILD_NO: Long = 1796851144L
+const val BUILD_NO: Long = 1796994918L

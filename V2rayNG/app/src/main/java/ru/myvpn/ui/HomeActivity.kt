@@ -226,6 +226,23 @@ private object Acct {
             .map { it.subscription.url.trim() }.filter { it.contains("/s/") }.reversed()
     } catch (e: Throwable) { emptyList() }
 
+    /** Переезд: ссылки подписки со старого IP моста → домен. true — что-то поменяли. */
+    fun migrateSubsToDomain(): Boolean {
+        var changed = false
+        try {
+            val mm = com.v2ray.ang.handler.MmkvManager
+            for (c in mm.decodeSubscriptions()) {
+                val it = c.subscription
+                if (it.url.contains("://185.237.186.21/")) {
+                    it.url = it.url.replace("://185.237.186.21/", "://mysvyaz05.ru/")
+                    it.allowInsecureUrl = true; it.autoUpdate = true
+                    mm.encodeSubscription(c.guid, it); changed = true
+                }
+            }
+        } catch (e: Throwable) { }
+        return changed
+    }
+
     /** Перебирает все подписки (новые первыми) и берёт ту, по которой сервер отвечает. */
     fun fetch(): org.json.JSONObject? {
         for (u in subUrls()) {
@@ -585,6 +602,7 @@ class HomeActivity : AppCompatActivity() {
         pool.execute { Engine.copyGeo(this) }
         Engine.warmUp(this)
         applyRuRouting()
+        if (Acct.migrateSubsToDomain()) prefs.edit().putLong("subs_at", 0L).putLong("acct_at", 0L).apply()
         try {
             val req = androidx.work.PeriodicWorkRequestBuilder<MyVpnWorker>(15, java.util.concurrent.TimeUnit.MINUTES).build()
             androidx.work.WorkManager.getInstance(applicationContext)
@@ -1099,7 +1117,7 @@ class HomeActivity : AppCompatActivity() {
     }
 
     // ---------- обновления через сервер ----------
-    private val UPDATE_BASE = "http://185.237.186.21/app/"
+    private val UPDATE_BASE = "http://mysvyaz05.ru/app/"
     private var updateShown = false
 
     private fun checkUpdate(manual: Boolean) {
