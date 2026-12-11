@@ -583,6 +583,8 @@ class HomeActivity : AppCompatActivity() {
 
     private var running = false
     private var jamBusy = false
+    private var failCount = 0
+    private var noNet = false
     private var starting = false
     private var lastRx = -1L
     private var lastTx = -1L
@@ -700,7 +702,7 @@ class HomeActivity : AppCompatActivity() {
                 addView(icon(I_SHIELD_OK, ACC, 30))
                 addView(text("MyVPN", 20f, TXT, 2))
             }, lp(0, -2, 0, 1f))
-            addView(squareBtn(I_BELL) { openEngine() })
+            addView(squareBtn(I_BELL) { notifDialog() })
         })
         annBox = vcol(8)
         c.addView(annBox, lp(top = 10))
@@ -1381,6 +1383,32 @@ class HomeActivity : AppCompatActivity() {
             .setNegativeButton("Закрыть", null).show()
     }
 
+    private fun notifDialog() {
+        val j = acct()
+        val sb = StringBuilder()
+        if (j != null) {
+            val left = j.optLong("left") - (System.currentTimeMillis() / 1000 - j.optLong("now", System.currentTimeMillis() / 1000))
+            sb.append(when {
+                j.optBoolean("disabled") -> "⛔ Подписка приостановлена"
+                left <= 0 -> "⛔ Подписка закончилась — нажмите «Продлить» на главном экране"
+                left <= 3 * 86400 -> "⏳ Подписка заканчивается через ${daysLeft(left)} дн."
+                else -> "✅ Подписка активна: осталось ${daysLeft(left)} дн."
+            }).append("\n")
+            val ann = j.optJSONArray("ann")
+            if (ann != null && ann.length() > 0) {
+                sb.append("\n")
+                for (i in 0 until ann.length()) { val a = ann.optJSONObject(i) ?: continue; sb.append("📢 ").append(a.optString("text")).append("\n\n") }
+            } else sb.append("\nНовых объявлений нет.")
+        } else sb.append("Уведомлений пока нет.\n\nДобавьте подписку MyVPN в Профиле, чтобы видеть срок и объявления.")
+        if (running && noNet) sb.append("\n\n⚠️ Сейчас нет связи через сервер. Выберите другой вариант в «Странах».")
+        AlertDialog.Builder(this).setTitle("🔔 Уведомления").setMessage(sb.toString().trim())
+            .setPositiveButton("ОК", null)
+            .setNeutralButton("Обновить") { _, _ -> refreshAcct(true); toast("Обновляю…") }
+            .show()
+        prefs.edit().putStringSet("ann_hidden", emptySet()).apply()
+        renderAcct()
+    }
+
     private fun vpnUp(): Boolean {
         if (Build.VERSION.SDK_INT < 23) return running
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
@@ -1524,16 +1552,16 @@ class HomeActivity : AppCompatActivity() {
                 running = up
                 starting = false; power.busy = false
                 if (up) { prefs.edit().putLong("since", System.currentTimeMillis()).apply(); diagTv.text = ""; refreshOnline() }
-                else { prefs.edit().putLong("since", 0L).apply(); latency = -1; ipTv.text = ""; downSpark.clear(); upSpark.clear() }
+                else { prefs.edit().putLong("since", 0L).apply(); latency = -1; ipTv.text = ""; downSpark.clear(); upSpark.clear(); failCount = 0; noNet = false }
             }
             if (up && prefs.getLong("since", 0L) == 0L) prefs.edit().putLong("since", System.currentTimeMillis()).apply()
             power.on = running
             power.label = if (running) timerText() else if (starting) "…" else "Старт"
-            pill.text = if (running && prefs.getBoolean("jam_on", false)) "Защищено · режим глушилки" else if (running) "Защищено · антиглушилка активна" else if (starting) "Подключение…" else "Не защищено"
-            val pc = if (running) ACC else AMBER
+            pill.text = if (running && noNet) "Нет связи с сервером" else if (running && prefs.getBoolean("jam_on", false)) "Защищено · режим глушилки" else if (running) "Защищено · антиглушилка активна" else if (starting) "Подключение…" else "Не защищено"
+            val pc = if (running && noNet) CORAL else if (running) ACC else AMBER
             pill.setTextColor(pc); pillDot.background = box(pc, 999)
-            pillBox.background = box(if (running) ACC_BG else Color.parseColor("#2A1E12"), 999)
-            hintTv.text = if (running) "Нажмите, чтобы отключить" else "Нажмите, чтобы подключиться"
+            pillBox.background = box(if (running && noNet) Color.parseColor("#2A1414") else if (running) ACC_BG else Color.parseColor("#2A1E12"), 999)
+            hintTv.text = if (running && noNet) "Выберите другой сервер в «Странах» или переподключитесь" else if (running) "Нажмите, чтобы отключить" else "Нажмите, чтобы подключиться"
             // скорость
             val rx = TrafficStats.getTotalRxBytes(); val tx = TrafficStats.getTotalTxBytes()
             if (running && lastRx >= 0 && rx >= lastRx) {
@@ -1557,7 +1585,7 @@ class HomeActivity : AppCompatActivity() {
                     ui.post { jamBusy = false; if (m != null) { toast(m); myNotify(this@HomeActivity, 7702, "MyVPN", m); reloadServers() } }
                 }
             }
-            if (running && tickN % 15 == 0) refreshOnline()
+            if (running && (tickN % 15 == 0 || (failCount > 0 && tickN % 5 == 0))) refreshOnline()
             ui.postDelayed(this, 1000)
         }
     }
@@ -1576,6 +1604,13 @@ class HomeActivity : AppCompatActivity() {
             ui.post {
                 latency = lat
                 if (running) {
+                    if (lat < 0) failCount++ else failCount = 0
+                    val was = noNet
+                    noNet = failCount >= 2
+                    if (noNet && !was) toast("Нет связи через сервер — попробуйте другой вариант в «Странах»")
+                    if (noNet) { ipTv.text = "" }
+                }
+                if (running && !noNet) {
                     val code = ip.uppercase(Locale.ROOT).take(2)
                     val name = if (code.length == 2 && code.all { it in 'A'..'Z' }) Country.detect(code)[1] else (s?.name ?: "")
                     ipTv.text = if (name.isNotEmpty()) "Вы в сети как: $name" else ""
