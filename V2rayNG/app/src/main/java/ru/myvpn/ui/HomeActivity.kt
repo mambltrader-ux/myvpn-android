@@ -357,6 +357,28 @@ private fun jamStep(ctx: Context, prefs: android.content.SharedPreferences): Str
     return null
 }
 
+// ---------- покупка подписки ----------
+private object Pay {
+    const val BASE = "http://mysvyaz05.ru"
+    private fun read(c: HttpURLConnection): org.json.JSONObject {
+        val code = c.responseCode
+        val st = if (code < 400) c.inputStream else c.errorStream
+        return org.json.JSONObject(st?.bufferedReader()?.use { it.readText() } ?: "{}")
+    }
+    fun get(path: String): org.json.JSONObject? = try {
+        val c = URL(BASE + path).openConnection() as HttpURLConnection
+        c.connectTimeout = 8000; c.readTimeout = 10000; c.useCaches = false
+        read(c)
+    } catch (e: Throwable) { null }
+    fun post(path: String, body: org.json.JSONObject): org.json.JSONObject? = try {
+        val c = URL(BASE + path).openConnection() as HttpURLConnection
+        c.connectTimeout = 8000; c.readTimeout = 10000; c.requestMethod = "POST"; c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json")
+        c.outputStream.use { it.write(body.toString().toByteArray()) }
+        read(c)
+    } catch (e: Throwable) { null }
+}
+
 /** Фоновая работа раз в 15 минут: сведения о подписке, напоминания, авторежим глушилки. */
 class MyVpnWorker(ctx: Context, p: androidx.work.WorkerParameters) : androidx.work.Worker(ctx, p) {
     override fun doWork(): Result {
@@ -368,6 +390,13 @@ class MyVpnWorker(ctx: Context, p: androidx.work.WorkerParameters) : androidx.wo
                 if (j != null) {
                     prefs.edit().putString("acct", j.toString()).putLong("acct_at", System.currentTimeMillis()).apply()
                     acctNotify(ctx, j, prefs)
+                }
+            }
+            val oid = prefs.getString("order", null)
+            if (oid != null && !prefs.getBoolean("order_notified", false)) {
+                when (Pay.get("/o/$oid")?.optString("status")) {
+                    "ok" -> { myNotify(ctx, 7703, "Оплата подтверждена ✅", "Откройте MyVPN — подписка уже включена"); prefs.edit().putBoolean("order_notified", true).apply() }
+                    "no" -> { myNotify(ctx, 7703, "Оплата не найдена", "Откройте MyVPN, чтобы связаться с нами"); prefs.edit().putBoolean("order_notified", true).apply() }
                 }
             }
             if (vpnUpCtx(ctx)) {
@@ -639,7 +668,7 @@ class HomeActivity : AppCompatActivity() {
         show(0)
     }
 
-    override fun onResume() { super.onResume(); reloadServers(); ui.post(tick); renderAcct(); refreshAcct(false) }
+    override fun onResume() { super.onResume(); reloadServers(); ui.post(tick); renderAcct(); refreshAcct(false); checkOrder() }
     override fun onPause() { super.onPause(); ui.removeCallbacks(tick) }
 
     @Deprecated("Deprecated in Java")
@@ -1294,8 +1323,22 @@ class HomeActivity : AppCompatActivity() {
     private fun renderAcct() {
         if (!::acctCard.isInitialized) return
         val j = acct()
-        if (j == null) { acctCard.visibility = View.GONE; annBox.removeAllViews(); return }
-        acctCard.visibility = View.VISIBLE
+        val pending = prefs.getString("order", null) != null
+        if (j == null) {
+            annBox.removeAllViews()
+            acctCard.visibility = View.VISIBLE; acctBar.visibility = View.GONE
+            if (pending) {
+                acctDays.text = "⏳ Оплата проверяется"; acctDays.setTextColor(AMBER)
+                acctSub.text = "Заявка №${prefs.getString("order_code", "")} · подписка включится сама"
+                renewBtn.text = "Заявка"
+            } else {
+                acctDays.text = if (servers.isEmpty()) "Подписки пока нет" else "Подписка MyVPN"; acctDays.setTextColor(TXT)
+                acctSub.text = "1, 3, 6 месяцев или год · дешевле при оплате сразу"
+                renewBtn.text = "Купить"
+            }
+            return
+        }
+        acctCard.visibility = View.VISIBLE; acctBar.visibility = View.VISIBLE
         val left = j.optLong("left") - (System.currentTimeMillis() / 1000 - j.optLong("now", System.currentTimeMillis() / 1000))
         val d = daysLeft(left)
         val color = when { left <= 0 || j.optBoolean("disabled") -> CORAL; left <= 3 * 86400 -> AMBER; else -> ACC }
@@ -1311,7 +1354,8 @@ class HomeActivity : AppCompatActivity() {
         acctFill.background = box(color, 999)
         val f = (left.toDouble() / (30.0 * 86400)).coerceIn(0.0, 1.0)
         acctBar.post { acctFill.layoutParams = FrameLayout.LayoutParams((acctBar.width * f).toInt(), -1); acctFill.requestLayout() }
-        renewBtn.text = if (left <= 3 * 86400) "Продлить" else "Продлить"
+        renewBtn.text = if (pending) "Заявка" else "Продлить"
+        if (pending) acctSub.text = "⏳ оплата №${prefs.getString("order_code", "")} проверяется"
         // объявления
         annBox.removeAllViews()
         val hidden = prefs.getStringSet("ann_hidden", emptySet()) ?: emptySet()
@@ -1334,6 +1378,143 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun renew() {
+        if (prefs.getString("order", null) != null) { pendingDialog(); return }
+        toast("Загружаю тарифы…")
+        pool.execute {
+            val p = Pay.get("/plans")
+            ui.post {
+                if (isFinishing) return@post
+                if (p == null) { toast("Нет связи с сервером, попробуйте ещё раз"); return@post }
+                if (!p.optBoolean("ok")) { renewWa(); return@post }
+                buyDialog(p)
+            }
+        }
+    }
+
+    private fun rub(n: Int) = String.format(Locale("ru"), "%,d", n).replace(',', ' ') + " ₽"
+
+    private fun buyDialog(p: org.json.JSONObject) {
+        val arr = p.optJSONArray("plans") ?: return
+        val plans = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+        val labels = plans.map { o ->
+            val save = o.optInt("save")
+            "${o.optString("title")} — ${rub(o.optInt("price"))}" +
+                (if (save > 0) "\n     выгода ${rub(save)} (−${o.optInt("pct")}%) · ${rub(o.optInt("per_month"))}/мес" else "")
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle(if (acct() != null) "Продлить подписку" else "Купить подписку")
+            .setItems(labels) { _, i -> payDialog(plans[i], p) }
+            .setNegativeButton("Отмена", null).show()
+    }
+
+    private fun payDialog(o: org.json.JSONObject, p: org.json.JSONObject) {
+        val phone = p.optString("phone"); val bank = p.optString("bank")
+        val price = rub(o.optInt("price"))
+        try {
+            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Номер", phone))
+            toast("Номер скопирован")
+        } catch (e: Throwable) { }
+        val input = EditText(this).apply {
+            hint = "Имя отправителя, как в банке"; setSingleLine(); textSize = 15f
+            setText(prefs.getString("pay_name", "") ?: "")
+        }
+        val wrap = FrameLayout(this).apply { setPadding(dp(20), dp(4), dp(20), 0); addView(input) }
+        val d = AlertDialog.Builder(this).setTitle("${o.optString("title")} — $price")
+            .setMessage("1) Переведите $price по номеру\n$phone" + (if (bank.isNotEmpty()) "\n($bank, через СБП)" else " (через СБП)") +
+                "\nНомер уже скопирован — вставьте его в приложении банка.\n\n2) Напишите ниже имя отправителя и нажмите «Я оплатил».\n\nПодписка включится сама, как только мы увидим перевод.")
+            .setView(wrap)
+            .setPositiveButton("Я оплатил", null)
+            .setNegativeButton("Отмена", null)
+            .show()
+        d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            val name = input.text.toString().trim()
+            if (name.length < 2) { toast("Напишите имя отправителя перевода"); return@setOnClickListener }
+            d.dismiss(); submitOrder(o, name, p)
+        }
+    }
+
+    private fun submitOrder(o: org.json.JSONObject, name: String, p: org.json.JSONObject) {
+        val dev = try { android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: "" } catch (e: Throwable) { "" }
+        val body = org.json.JSONObject().put("days", o.optInt("days")).put("name", name).put("dev", dev)
+            .put("tok", acct()?.optString("tok") ?: "")
+        toast("Отправляю заявку…")
+        pool.execute {
+            val r = Pay.post("/buy", body)
+            ui.post {
+                if (isFinishing) return@post
+                if (r == null) { toast("Нет связи, нажмите «Купить» ещё раз"); return@post }
+                if (!r.optBoolean("ok")) { toast(r.optString("error", "Не получилось")); return@post }
+                prefs.edit().putString("order", r.optString("id")).putString("order_code", r.optString("code"))
+                    .putString("order_title", "${r.optString("title")} — ${rub(r.optInt("price"))}")
+                    .putString("order_wa", p.optString("wa")).putString("pay_name", name)
+                    .putBoolean("order_notified", false).apply()
+                renderAcct(); pendingDialog()
+            }
+        }
+    }
+
+    private fun pendingDialog() {
+        val code = prefs.getString("order_code", "") ?: ""
+        val title = prefs.getString("order_title", "") ?: ""
+        val wa = (prefs.getString("order_wa", "") ?: "").filter { it.isDigit() }
+        val b = AlertDialog.Builder(this).setTitle("⏳ Заявка №$code")
+            .setMessage("$title\n\nМы проверяем перевод. Подписка включится автоматически — обычно в течение 30 минут (ночью может быть дольше). Приложение можно закрыть, придёт уведомление." +
+                (if (wa.isNotEmpty()) "\n\nЧтобы было быстрее — отправьте номер заявки в WhatsApp." else ""))
+            .setPositiveButton("ОК", null)
+            .setNeutralButton("Отменить заявку") { _, _ ->
+                AlertDialog.Builder(this).setMessage("Отменить заявку №$code? Если вы уже перевели деньги — не отменяйте.")
+                    .setPositiveButton("Отменить") { _, _ -> clearOrder(); renderAcct() }
+                    .setNegativeButton("Нет", null).show()
+            }
+        if (wa.isNotEmpty()) b.setNegativeButton("WhatsApp") { _, _ ->
+            val msg = "Оплатил MyVPN: заявка №$code, $title. Отправитель: ${prefs.getString("pay_name", "")}"
+            try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/$wa?text=" + android.net.Uri.encode(msg)))) }
+            catch (e: Throwable) { toast("Не удалось открыть WhatsApp") }
+        }
+        b.show()
+    }
+
+    private fun clearOrder() = prefs.edit().remove("order").remove("order_code").remove("order_title").remove("order_notified").apply()
+
+    private var orderBusy = false
+    private fun checkOrder() {
+        val oid = prefs.getString("order", null) ?: return
+        if (orderBusy) return
+        orderBusy = true
+        pool.execute {
+            val j = Pay.get("/o/$oid")
+            ui.post {
+                orderBusy = false
+                if (j == null || isFinishing || prefs.getString("order", null) != oid) return@post
+                val code = prefs.getString("order_code", "") ?: ""
+                when (j.optString("status")) {
+                    "ok" -> {
+                        val title = prefs.getString("order_title", "") ?: ""
+                        clearOrder()
+                        val link = j.optString("link")
+                        if (link.isNotEmpty()) addSub(link) else refreshAcct(true)
+                        AlertDialog.Builder(this).setTitle("✅ Оплата подтверждена")
+                            .setMessage("Спасибо! $title — подписка включена." + (if (link.isNotEmpty()) "\n\nСерверы уже загружаются — через пару секунд нажмите большую кнопку, чтобы подключиться." else ""))
+                            .setPositiveButton("Отлично", null).show()
+                    }
+                    "no" -> {
+                        val wa = (prefs.getString("order_wa", "") ?: "").filter { it.isDigit() }
+                        clearOrder()
+                        val b = AlertDialog.Builder(this).setTitle("Оплата не найдена")
+                            .setMessage("Мы не нашли перевод по заявке №$code. Если вы переводили деньги — напишите нам, разберёмся.")
+                            .setPositiveButton("ОК", null)
+                        if (wa.isNotEmpty()) b.setNeutralButton("WhatsApp") { _, _ ->
+                            try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/$wa?text=" + android.net.Uri.encode("Заявка №$code: я переводил оплату за MyVPN")))) } catch (e: Throwable) { }
+                        }
+                        b.show()
+                    }
+                    "none", "replaced" -> clearOrder()
+                }
+                renderAcct()
+            }
+        }
+    }
+
+    private fun renewWa() {
         val j = acct()
         val wa = (j?.optString("wa") ?: "").filter { it.isDigit() }
         if (wa.isEmpty()) { toast("Напишите продавцу, чтобы продлить подписку"); return }
@@ -1399,7 +1580,7 @@ class HomeActivity : AppCompatActivity() {
                 sb.append("\n")
                 for (i in 0 until ann.length()) { val a = ann.optJSONObject(i) ?: continue; sb.append("📢 ").append(a.optString("text")).append("\n\n") }
             } else sb.append("\nНовых объявлений нет.")
-        } else sb.append("Уведомлений пока нет.\n\nДобавьте подписку MyVPN в Профиле, чтобы видеть срок и объявления.")
+        } else sb.append("Уведомлений пока нет.\n\nКупите подписку кнопкой «Купить» на главном экране или добавьте ссылку в Профиле.")
         if (running && noNet) sb.append("\n\n⚠️ Сейчас нет связи через сервер. Выберите другой вариант в «Странах».")
         AlertDialog.Builder(this).setTitle("🔔 Уведомления").setMessage(sb.toString().trim())
             .setPositiveButton("ОК", null)
@@ -1586,6 +1767,7 @@ class HomeActivity : AppCompatActivity() {
                 }
             }
             if (running && (tickN % 15 == 0 || (failCount > 0 && tickN % 5 == 0))) refreshOnline()
+            if (tickN % 10 == 5) checkOrder()
             ui.postDelayed(this, 1000)
         }
     }
