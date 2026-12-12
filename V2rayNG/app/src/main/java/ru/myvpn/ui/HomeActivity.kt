@@ -1212,12 +1212,17 @@ class HomeActivity : AppCompatActivity() {
         }
     }
 
+    private var updBusy = false
     private fun downloadUpdate() {
+        if (updBusy) { toast("Обновление уже скачивается…"); return }
+        updBusy = true
         toast("Скачиваю обновление…")
         pool.execute {
             val dir = File(cacheDir, "updates"); dir.mkdirs()
-            val out = File(dir, "myvpn.apk")
-            val part = File(dir, "myvpn.apk.part")
+            // каждый раз новое имя: установщик не должен читать файл, который в это время перезаписывается
+            dir.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 600_000L) it.delete() }
+            val out = File(dir, "myvpn-" + System.currentTimeMillis() + ".apk")
+            val part = File(out.path + ".part")
             var ok = false
             var err = ""
             for (attempt in 1..3) {
@@ -1256,7 +1261,7 @@ class HomeActivity : AppCompatActivity() {
                 }
             }
             val e2 = err
-            ui.post { if (!ok) toast("Не удалось скачать обновление ($e2)") else installApk(out) }
+            ui.post { updBusy = false; if (!ok) toast("Не удалось скачать обновление ($e2)") else installApk(out) }
         }
     }
 
