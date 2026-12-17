@@ -799,7 +799,7 @@ class HomeActivity : AppCompatActivity() {
         }, lp(top = 22))
 
         acctDays = text("", 15f, TXT, 1)
-        acctSub = text("", 12f, MUTED)
+        acctSub = text("", 12f, MUTED).apply { setOnClickListener { phonesDialog() } }
         acctFill = View(this).apply { background = box(ACC, 999) }
         acctBar = FrameLayout(this).apply { background = box(LINE, 999); addView(acctFill, FrameLayout.LayoutParams(0, -1)) }
         renewBtn = text("Продлить", 13f, BG, 2).apply {
@@ -1393,7 +1393,7 @@ class HomeActivity : AppCompatActivity() {
         }
         acctDays.setTextColor(color)
         val exp = java.text.SimpleDateFormat("d MMMM yyyy", Locale("ru")).format(java.util.Date(j.optLong("expires") * 1000))
-        acctSub.text = "до $exp · 📱 телефоны: ${if (j.has("phones")) j.optInt("phones") else j.optInt("online")} из ${j.optInt("limit", 4)}"
+        acctSub.text = "до $exp · 📱 телефоны: ${if (j.has("phones")) j.optInt("phones") else j.optInt("online")} из ${j.optInt("limit", 4)}" + (if (j.has("plist")) " ›" else "")
         acctFill.background = box(color, 999)
         val f = (left.toDouble() / (30.0 * 86400)).coerceIn(0.0, 1.0)
         acctBar.post { acctFill.layoutParams = FrameLayout.LayoutParams((acctBar.width * f).toInt(), -1); acctFill.requestLayout() }
@@ -1424,7 +1424,7 @@ class HomeActivity : AppCompatActivity() {
         if (prefs.getString("order", null) != null) { pendingDialog(); return }
         toast("Загружаю тарифы…")
         pool.execute {
-            val p = Pay.get("/plans")
+            val p = Pay.get("/plans?v=2&tok=" + java.net.URLEncoder.encode(myTok(), "UTF-8"))
             ui.post {
                 if (isFinishing) return@post
                 if (p == null) { toast("Нет связи с сервером, попробуйте ещё раз"); return@post }
@@ -1436,18 +1436,21 @@ class HomeActivity : AppCompatActivity() {
 
     private fun rub(n: Int) = String.format(Locale("ru"), "%,d", n).replace(',', ' ') + " ₽"
 
+    private fun myTok(): String = acct()?.optString("tok")?.takeIf { it.isNotEmpty() } ?: prefs.getString("my_tok", "") ?: ""
+
     private fun buyDialog(p: org.json.JSONObject) {
         val arr = p.optJSONArray("plans") ?: return
         val plans = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
         val labels = plans.map { o ->
             val save = o.optInt("save")
-            "${o.optString("title")} — ${rub(o.optInt("price"))}" +
+            "${o.optString("title")} — ${rub(o.optInt("price"))}" + (if (o.optInt("old") > 0) "  (было ${rub(o.optInt("old"))})" else "") +
                 (if (save > 0) "\n     выгода ${rub(save)} (−${o.optInt("pct")}%) · ${rub(o.optInt("per_month"))}/мес" else "")
         }.toTypedArray()
         val td = p.optInt("trial")
         val withTrial = td > 0 && acct() == null && !prefs.getBoolean("trial_used", false)
         val items = if (withTrial) arrayOf("🎁 Бесплатно на $td ${dn(td)} — попробовать") + labels else labels
-        AlertDialog.Builder(this).setTitle(if (acct() != null) "Продлить подписку" else "Купить подписку")
+        val disc = p.optInt("disc")
+        AlertDialog.Builder(this).setTitle((if (acct() != null) "Продлить подписку" else "Купить подписку") + (if (disc > 0) " · скидка $disc%" else ""))
             .setItems(items) { _, i -> if (withTrial && i == 0) startTrial(true) else payDialog(plans[if (withTrial) i - 1 else i], p) }
             .setNegativeButton("Отмена", null).show()
     }
@@ -1481,7 +1484,7 @@ class HomeActivity : AppCompatActivity() {
     private fun submitOrder(o: org.json.JSONObject, name: String, p: org.json.JSONObject) {
         val dev = try { android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: "" } catch (e: Throwable) { "" }
         val body = org.json.JSONObject().put("days", o.optInt("days")).put("name", name).put("dev", dev)
-            .put("tok", acct()?.optString("tok")?.takeIf { it.isNotEmpty() } ?: prefs.getString("my_tok", "") ?: "")
+            .put("tok", myTok()).put("v", 2)
         toast("Отправляю заявку…")
         pool.execute {
             val r = Pay.post("/buy", body)
@@ -1565,6 +1568,36 @@ class HomeActivity : AppCompatActivity() {
             .setMessage("На этой подписке уже подключено максимальное число телефонов.\n\nЧтобы подключить этот телефон, попросите продавца освободить место или купите отдельную подписку.")
             .setPositiveButton("Купить") { _, _ -> renew() }
             .setNegativeButton("ОК", null).show()
+    }
+
+    /** Клиент сам видит телефоны на подписке и убирает лишний. */
+    private fun phonesDialog() {
+        val j = acct() ?: return
+        val arr = j.optJSONArray("plist") ?: return
+        val list = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+        if (list.isEmpty()) { toast("Телефоны появятся после следующего обновления"); return }
+        val labels = list.map { o ->
+            val m = o.optString("model").ifEmpty { "телефон" }
+            val last = o.optLong("last")
+            "📱 $m" + (if (m == DEV_MODEL) "  (похоже, этот)" else "") +
+                (if (last > 0) "\n     был в сети " + java.text.SimpleDateFormat("dd.MM", Locale("ru")).format(java.util.Date(last * 1000)) else "")
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Телефоны: ${list.size} из ${j.optInt("limit", 4)}")
+            .setItems(labels) { _, i ->
+                val o = list[i]; val m = o.optString("model").ifEmpty { "телефон" }
+                AlertDialog.Builder(this).setTitle("Убрать $m?")
+                    .setMessage("На этом телефоне VPN перестанет работать, а место освободится для другого.")
+                    .setPositiveButton("Убрать") { _, _ ->
+                        pool.execute {
+                            val r = Pay.post("/phone_del", org.json.JSONObject().put("tok", myTok()).put("k", o.optString("k")))
+                            ui.post {
+                                if (r == null) toast("Нет связи") else if (!r.optBoolean("ok")) toast(r.optString("error", "Не получилось"))
+                                else { toast("Готово — место освободилось"); refreshAcct(true) }
+                            }
+                        }
+                    }.setNegativeButton("Отмена", null).show()
+            }
+            .setNegativeButton("Закрыть", null).show()
     }
 
     private fun clearOrder() = prefs.edit().remove("order").remove("order_code").remove("order_title").remove("order_notified").apply()
