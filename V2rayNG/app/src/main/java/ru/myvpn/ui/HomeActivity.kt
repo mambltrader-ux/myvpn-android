@@ -80,7 +80,8 @@ private val I_CHECK = listOf("M5 12l5 5L20 7")
 private val I_X = listOf("M6 6l12 12M18 6L6 18")
 private val I_WARN = I_SHIELD + "M12 8v4M12 16h.01"
 private val I_CHEVRON = listOf("M9 6l6 6-6 6")
-private val I_GEAR = listOf(circle(12f, 12f, 3f), "M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1")
+private val I_HELP = listOf(circle(12f, 12f, 9f), "M9.5 9.2a2.6 2.6 0 1 1 3.6 2.4c-.7.3-1.1.9-1.1 1.6v.5", "M12 16.8h.01")
+    private val I_GEAR = listOf(circle(12f, 12f, 3f), "M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1")
 
 // ---------- доступ к движку v2rayNG через рефлексию (не ломается при обновлениях) ----------
 private class Res(val ok: Boolean, val v: Any?)
@@ -1083,7 +1084,9 @@ class HomeActivity : AppCompatActivity() {
         c.addView(item(I_PULSE, "Маршрутизация", "Российские сайты — напрямую", VIOLET) { show(2) })
         c.addView(item(I_GLOBE, "Обновить серверы", "Получить новые страны и способы подключения", ACC) { refreshSubs(true) })
         c.addView(item(I_BOLT, "Обновления", "Проверить новую версию", ACC) { checkUpdate(true) })
-        c.addView(item(I_USER, "Пригласить друга", "Бонусные дни за каждого друга", VIOLET) { inviteDialog() })
+        c.addView(item(I_HELP, "Помощь", "Не подключается, медленно, как продлить", AMBER) { helpDialog() })
+            c.addView(item(I_USER, "Пригласить друга", "Бонусные дни за каждого друга", VIOLET) { inviteDialog() })
+        c.addView(item(I_BOLT, "Партнёрская программа", "Для блогеров: % с каждой оплаты", AMBER) { partnerOpen() })
         c.addView(item(I_PULSE, "Мой трафик", "Сколько потрачено и какие сервисы", ACC) { trafficDialog() })
         c.addView(item(I_SHIELD, "Авторежим глушилки", "Сам включает защиту при белых списках", AMBER) { jamDialog() })
         c.addView(item(I_GEAR, "Расширенные настройки", "Для опытных пользователей", SOFT) { openEngine() })
@@ -1651,13 +1654,50 @@ class HomeActivity : AppCompatActivity() {
         } catch (e: Throwable) { toast("Не удалось открыть WhatsApp") }
     }
 
+    /** Помощь: ответы на частые вопросы — открываются даже без интернета. */
+        private fun helpDialog() {
+            val qa = listOf(
+                "Не подключается" to "1. Профиль → «Обновить серверы».\n2. На вкладке «Страны» выберите другую страну.\n3. Если мобильный интернет «урезан» (работают только WhatsApp, Яндекс и Госуслуги) — выберите «антиглушилку» на вкладке «Страны» или включите «Авторежим глушилки» в профиле.\n4. Выключите и снова включите VPN.",
+                "Работает медленно" to "Выберите другую страну на вкладке «Страны». Если медленно везде — проверьте интернет без VPN: вечером у операторов скорость бывает ниже.",
+                "VPN сам отключается" to "Телефон закрывает приложения, чтобы экономить батарею.\n\nОткройте: Настройки → Приложения → MyVPN → Батарея → «Без ограничений».",
+                "Не открывается банк или Госуслуги" to "Российские сайты и так идут напрямую, мимо VPN. Если приложение банка всё равно не открывается — выключите VPN на время оплаты.",
+                "Лишний телефон на подписке" to "На главном экране нажмите на строку подписки («📱 телефоны: …») — откроется список телефонов. Лишний можно убрать, и место освободится.",
+                "Как продлить подписку" to "Нажмите «Продлить» на главном экране, выберите срок и переведите деньги по СБП. Затем нажмите «Я оплатил» — подписка продлится после проверки, придёт уведомление.",
+                "Не устанавливается обновление" to "На Samsung: Настройки → Безопасность и конфиденциальность → Автоблокировка → выключить. Затем установите обновление ещё раз.",
+                "MyVPN на iPhone" to "Откройте на iPhone сайт mysvyaz05.ru/iphone — там пошаговая инструкция и бесплатный тест."
+            )
+            AlertDialog.Builder(this).setTitle("❓ Помощь")
+                .setItems(qa.map { it.first }.toTypedArray()) { _, i ->
+                    AlertDialog.Builder(this).setTitle(qa[i].first).setMessage(qa[i].second)
+                        .setPositiveButton("Понятно", null)
+                        .setNeutralButton("Не помогло") { _, _ -> contactUs("Не помогло: " + qa[i].first) }
+                        .show()
+                }
+                .setPositiveButton("Написать нам") { _, _ -> contactUs("") }
+                .setNegativeButton("Закрыть", null).show()
+        }
+
+        private fun contactUs(topic: String) {
+            val wa = (acct()?.optString("wa") ?: prefs.getString("order_wa", "") ?: "").filter { it.isDigit() }
+            if (wa.isEmpty()) { toast("Напишите продавцу, у которого покупали MyVPN"); return }
+            val model = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
+            val msg = "Здравствуйте! Вопрос по MyVPN" + (if (topic.isNotEmpty()) " ($topic)" else "") + ". Телефон: $model"
+            try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/$wa?text=" + android.net.Uri.encode(msg)))) }
+            catch (e: Throwable) { toast("Не удалось открыть WhatsApp") }
+        }
+
+        private fun partnerOpen() {
+        try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://mysvyaz05.ru/partner"))) }
+        catch (e: Throwable) { toast("Откройте в браузере: mysvyaz05.ru/partner") }
+    }
+
     private fun inviteDialog() {
         val r = acct()?.optJSONObject("ref")
         if (r == null || r.optString("code").isEmpty()) { toast("Сначала добавьте подписку MyVPN"); refreshAcct(true); return }
-        val code = r.optString("code"); val link = r.optString("link"); val bonus = r.optInt("bonus", 7)
+        val code = r.optString("code"); val link = r.optString("link"); val bonus = r.optInt("bonus", 7); val pct = r.optInt("pct")
         AlertDialog.Builder(this)
             .setTitle("🎁 Пригласите друга")
-            .setMessage("За каждого друга, который подключится, вы получите +$bonus дн. бесплатно.\n\nВаш код: $code\nПриглашено друзей: ${r.optInt("count")}\n\nОтправьте другу ссылку — там приложение и кнопка для подключения.")
+            .setMessage((if (pct > 0) "Друг получит скидку $pct% на первую покупку, а вы — +$bonus дн. бесплатно, когда он оформит подписку." else "Вы получите +$bonus дн. бесплатно, когда друг оформит подписку.") + "\n\nВаш код: $code\nПриглашено друзей: ${r.optInt("count")}\n\nОтправьте другу ссылку — там приложение и кнопка для подключения.")
             .setPositiveButton("Поделиться") { _, _ ->
                 val t = "Пользуюсь MyVPN — YouTube, Instagram и Telegram работают, а при отключениях интернета есть антиглушилка. Подключайся по моей ссылке: $link"
                 try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), "Пригласить друга")) } catch (e: Throwable) { }
