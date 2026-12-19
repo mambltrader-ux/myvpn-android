@@ -681,7 +681,7 @@ class HomeActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             try { requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 55) } catch (e: Throwable) { }
         }
-        if (System.currentTimeMillis() - prefs.getLong("subs_at", 0) > 6 * 3600_000L) refreshSubs(false)
+        if (System.currentTimeMillis() - prefs.getLong("subs_at", 0) > 3600_000L) refreshSubs(false)
         ui.postDelayed({ checkUpdate(false) }, 3000)
         val stamp = try { packageManager.getPackageInfo(packageName, 0).lastUpdateTime } catch (e: Throwable) { 0L }
         if (prefs.getLong("warm", -1L) != stamp) {
@@ -1329,6 +1329,38 @@ class HomeActivity : AppCompatActivity() {
     }
 
     // ---------- обновление серверов ----------
+    private var healAt = 0L
+    /** Связи нет: тихо обновляем серверы; если адрес входа поменялся — сами переподключаемся. */
+    private fun autoHeal() {
+        val now = System.currentTimeMillis()
+        if (now - healAt < 10 * 60_000L) return
+        healAt = now
+        val g0 = Engine.selected()
+        val before = try { g0?.let { com.v2ray.ang.handler.MmkvManager.decodeServerConfig(it)?.server } } catch (e: Throwable) { null }
+        val selRemarks = current()?.remarks
+        pool.execute {
+            val n = Engine.refreshSubsNow()
+            ui.post {
+                if (isFinishing || n < 0) return@post
+                prefs.edit().putLong("subs_at", System.currentTimeMillis()).apply()
+                val list = Engine.servers()
+                val sel = Engine.selected()
+                if (list.isNotEmpty() && list.none { it.guid == sel }) {
+                    val pick = list.firstOrNull { it.remarks == selRemarks } ?: list.first()
+                    Engine.select(pick.guid)
+                }
+                reloadServers()
+                val g1 = Engine.selected()
+                val after = try { g1?.let { com.v2ray.ang.handler.MmkvManager.decodeServerConfig(it)?.server } } catch (e: Throwable) { null }
+                if (running && after != null && after != before) {
+                    toast("Серверы обновились — переподключаюсь")
+                    Engine.stop(this)
+                    ui.postDelayed({ if (!running && !isFinishing) onPower() }, 2500)
+                }
+            }
+        }
+    }
+
     private fun refreshSubs(manual: Boolean) {
         if (manual) toast("Обновляю серверы…")
         val selRemarks = current()?.remarks
@@ -1960,6 +1992,7 @@ class HomeActivity : AppCompatActivity() {
                     if (lat < 0) failCount++ else failCount = 0
                     val was = noNet
                     noNet = failCount >= 2
+                    if (noNet && !was) autoHeal()
                     if (noNet && !was) {
                         toast("Нет связи через сервер — проверяю мобильный интернет…")
                         if (!wlBusy) { wlBusy = true
