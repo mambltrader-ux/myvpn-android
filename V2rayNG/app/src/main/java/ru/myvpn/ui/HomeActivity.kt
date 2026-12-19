@@ -649,6 +649,8 @@ class HomeActivity : AppCompatActivity() {
     private var jamBusy = false
     private var failCount = 0
     private var noNet = false
+    private var wlOn = false        // оператор включил «белые списки» (проверено: ya.ru есть, заграница нет)
+    private var wlBusy = false
     private var starting = false
     private var lastRx = -1L
     private var lastTx = -1L
@@ -1658,7 +1660,8 @@ class HomeActivity : AppCompatActivity() {
         private fun helpDialog() {
             val qa = listOf(
                 "Не подключается" to "1. Профиль → «Обновить серверы».\n2. На вкладке «Страны» выберите другую страну.\n3. Если мобильный интернет «урезан» (работают только WhatsApp, Яндекс и Госуслуги) — выберите «антиглушилку» на вкладке «Страны» или включите «Авторежим глушилки» в профиле.\n4. Выключите и снова включите VPN.",
-                "Работает медленно" to "Выберите другую страну на вкладке «Страны». Если медленно везде — проверьте интернет без VPN: вечером у операторов скорость бывает ниже.",
+                "На 4G не работает, на Wi-Fi работает" to "Скорее всего, оператор включил «белые списки»: на мобильном интернете работают только разрешённые российские сайты (Яндекс, Госуслуги, банки). Обычные VPN, и MyVPN тоже, такие ограничения не обходят.\n\nПодключитесь к Wi-Fi или подождите — когда ограничение снимут, VPN заработает сам. Приложение подскажет, если увидит такие ограничения.",
+            "Работает медленно" to "Выберите другую страну на вкладке «Страны». Если медленно везде — проверьте интернет без VPN: вечером у операторов скорость бывает ниже.",
                 "VPN сам отключается" to "Телефон закрывает приложения, чтобы экономить батарею.\n\nОткройте: Настройки → Приложения → MyVPN → Батарея → «Без ограничений».",
                 "Не открывается банк или Госуслуги" to "Российские сайты и так идут напрямую, мимо VPN. Если приложение банка всё равно не открывается — выключите VPN на время оплаты.",
                 "Лишний телефон на подписке" to "На главном экране нажмите на строку подписки («📱 телефоны: …») — откроется список телефонов. Лишний можно убрать, и место освободится.",
@@ -1748,7 +1751,8 @@ class HomeActivity : AppCompatActivity() {
                 for (i in 0 until ann.length()) { val a = ann.optJSONObject(i) ?: continue; sb.append("📢 ").append(a.optString("text")).append("\n\n") }
             } else sb.append("\nНовых объявлений нет.")
         } else sb.append("Уведомлений пока нет.\n\nКупите подписку кнопкой «Купить» на главном экране или добавьте ссылку в Профиле.")
-        if (running && noNet) sb.append("\n\n⚠️ Сейчас нет связи через сервер. Выберите другой вариант в «Странах».")
+        if (running && noNet && wlOn) sb.append("\n\n⚠️ Оператор включил «белые списки» на мобильном интернете. Подключитесь к Wi-Fi или подождите — серверы MyVPN в порядке.")
+        else if (running && noNet) sb.append("\n\n⚠️ Сейчас нет связи через сервер. Выберите другой вариант в «Странах».")
         AlertDialog.Builder(this).setTitle("🔔 Уведомления").setMessage(sb.toString().trim())
             .setPositiveButton("ОК", null)
             .setNeutralButton("Обновить") { _, _ -> refreshAcct(true); toast("Обновляю…") }
@@ -1900,16 +1904,16 @@ class HomeActivity : AppCompatActivity() {
                 running = up
                 starting = false; power.busy = false
                 if (up) { prefs.edit().putLong("since", System.currentTimeMillis()).apply(); diagTv.text = ""; refreshOnline() }
-                else { prefs.edit().putLong("since", 0L).apply(); latency = -1; ipTv.text = ""; downSpark.clear(); upSpark.clear(); failCount = 0; noNet = false }
+                else { prefs.edit().putLong("since", 0L).apply(); latency = -1; ipTv.text = ""; downSpark.clear(); upSpark.clear(); failCount = 0; noNet = false; wlOn = false }
             }
             if (up && prefs.getLong("since", 0L) == 0L) prefs.edit().putLong("since", System.currentTimeMillis()).apply()
             power.on = running
             power.label = if (running) timerText() else if (starting) "…" else "Старт"
-            pill.text = if (running && noNet) "Нет связи с сервером" else if (running && prefs.getBoolean("jam_on", false)) "Защищено · режим глушилки" else if (running) "Защищено · антиглушилка активна" else if (starting) "Подключение…" else "Не защищено"
+            pill.text = if (running && noNet && wlOn) "Оператор ограничил интернет" else if (running && noNet) "Нет связи с сервером" else if (running && prefs.getBoolean("jam_on", false)) "Защищено · режим глушилки" else if (running) "Защищено · антиглушилка активна" else if (starting) "Подключение…" else "Не защищено"
             val pc = if (running && noNet) CORAL else if (running) ACC else AMBER
             pill.setTextColor(pc); pillDot.background = box(pc, 999)
             pillBox.background = box(if (running && noNet) Color.parseColor("#2A1414") else if (running) ACC_BG else Color.parseColor("#2A1E12"), 999)
-            hintTv.text = if (running && noNet) "Выберите другой сервер в «Странах» или переподключитесь" else if (running) "Нажмите, чтобы отключить" else "Нажмите, чтобы подключиться"
+            hintTv.text = if (running && noNet && wlOn) "На мобильном интернете включены «белые списки» — работают только разрешённые российские сайты. Подключитесь к Wi-Fi или подождите: VPN заработает сам, когда ограничение снимут" else if (running && noNet) "Выберите другой сервер в «Странах» или переподключитесь" else if (running) "Нажмите, чтобы отключить" else "Нажмите, чтобы подключиться"
             // скорость
             val rx = TrafficStats.getTotalRxBytes(); val tx = TrafficStats.getTotalTxBytes()
             if (running && lastRx >= 0 && rx >= lastRx) {
@@ -1956,7 +1960,16 @@ class HomeActivity : AppCompatActivity() {
                     if (lat < 0) failCount++ else failCount = 0
                     val was = noNet
                     noNet = failCount >= 2
-                    if (noNet && !was) toast("Нет связи через сервер — попробуйте другой вариант в «Странах»")
+                    if (noNet && !was) {
+                        toast("Нет связи через сервер — проверяю мобильный интернет…")
+                        if (!wlBusy) { wlBusy = true
+                            pool.execute {
+                                val r = try { Acct.jamCheck(this@HomeActivity) } catch (e: Throwable) { null }
+                                ui.post { wlBusy = false; wlOn = (r == true) && noNet
+                                    if (wlOn) toast("Оператор ограничил мобильный интернет («белые списки»). Подключитесь к Wi-Fi") }
+                            } }
+                    }
+                    if (!noNet) wlOn = false
                     if (noNet) { ipTv.text = "" }
                 }
                 if (running && !noNet) {
