@@ -133,3 +133,73 @@ jobs:
           path: V2rayNG/MyVPN-Test.apk
           if-no-files-found: error
           retention-days: 7
+
+      - name: Assemble the test harness
+        working-directory: V2rayNG
+        run: |
+          ./gradlew :app:assemblePlaystoreDebugAndroidTest
+          ./gradlew --stop
+
+      - name: Verify the Android import, native Xray startup and UI on a disposable emulator
+        timeout-minutes: 15
+        working-directory: V2rayNG
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-35;default;x86_64"
+          "$sdk/sdkmanager" --install "emulator" "$image"
+          echo no | "$sdk/avdmanager" create avd --name myvpn-test --package "$image"
+          if [[ ! -w /dev/kvm ]]; then
+            if command -v setfacl >/dev/null; then
+              sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+            else
+              sudo chgrp "$(id -gn)" /dev/kvm
+              sudo chmod g+rw /dev/kvm
+            fi
+          fi
+          export ANDROID_SERIAL=emulator-5554
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd myvpn-test -port 5554 -no-window -no-audio \
+            -no-snapshot -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 \
+            -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+          for i in {1..120}; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              tail -50 "$RUNNER_TEMP/emulator.log"
+              exit 1
+            fi
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
+              break
+            fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1 || test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell input keyevent 82
+          pkg=ru.myvpn.app.reservecheck
+          adb install -t MyVPN-Test.apk
+          mapfile -t tests < <(find app/build/outputs/apk/androidTest/playstore/debug -name '*.apk' -type f)
+          test "${#tests[@]}" -ge 1
+          harness="${tests[0]}"
+          for candidate in "${tests[@]}"; do
+            if [[ "$candidate" == *x86_64* || "$candidate" == *universal* ]]; then
+              harness="$candidate"
+              break
+            fi
+          done
+          adb install -t "$harness"
+          adb shell am instrument -w -e myvpnAvd true \
+            -e class com.v2ray.ang.core.MyVpnReserveDeviceTest \
+            "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/reserve-test.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/reserve-test.txt"
+          adb shell pm clear "$pkg"
+          adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+          adb shell am start -W -n "$pkg/ru.myvpn.ui.HomeActivity" | tee "$RUNNER_TEMP/myvpn-launch.txt"
+          grep -F 'Status: ok' "$RUNNER_TEMP/myvpn-launch.txt"
+          sleep 10
+          adb shell pidof "$pkg"
+          adb shell dumpsys activity activities > "$RUNNER_TEMP/activities.txt"
+          grep -F "$pkg/ru.myvpn.ui.HomeActivity" "$RUNNER_TEMP/activities.txt" | cut -c1-160
