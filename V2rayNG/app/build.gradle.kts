@@ -5,7 +5,12 @@ plugins {
     id("com.jaredsburrows.license")
 }
 
+val myVpnReserveCheck = providers.gradleProperty("myvpnReserveCheck").orNull == "true"
+
 android {
+    if (myVpnReserveCheck) {
+        ndkVersion = "30.0.16248370"
+    }
     namespace = "com.v2ray.ang"
     compileSdk {
         version = release(37) {
@@ -43,6 +48,11 @@ android {
     }
 
     buildTypes {
+        if (myVpnReserveCheck) {
+            getByName("debug") {
+                applicationIdSuffix = ".reservecheck"
+            }
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
@@ -66,6 +76,12 @@ android {
     }
 
     sourceSets {
+        if (myVpnReserveCheck) {
+            getByName("debug") {
+                manifest.srcFile("src/reserveCheck/AndroidManifest.xml")
+                res.srcDir("src/reserveCheck/res")
+            }
+        }
         getByName("main") {
             jniLibs.srcDirs("libs")
         }

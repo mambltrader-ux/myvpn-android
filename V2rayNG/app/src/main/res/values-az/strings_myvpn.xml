@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="myvpn_path">VPN</string>
+    <string name="myvpn_auto">Girişin avtomatik seçimi</string>
+    <string name="myvpn_hint">Ehtiyat girişdən istifadə etmək üçün adi profili seçin.</string>
+    <string name="myvpn_explain">Eyni ölkə üçün ehtiyat profil varsa, Xray hər iki girişi yoxlayır. Yalnız ehtiyat girişi istifadə etmək üçün onu əl ilə seçin. Dəyişiklik yenidən qoşulanda tətbiq edilir.</string>
+    <string name="myvpn_disable">Söndür</string>
+    <string name="myvpn_enable">Yandır</string>
+    <string name="myvpn_saved">Saxlanıldı. Yenidən qoşulun.</string>
+    <string name="myvpn_no_response">VPN cavab vermir</string>
+    <string name="myvpn_response">VPN cavab verdi</string>
+    <string name="myvpn_try_other">Başqa giriş və ya şəbəkə seçin.</string>
+    <string name="myvpn_stop">Ayırmaq üçün toxunun</string>
+    <string name="myvpn_start">Qoşulmaq üçün toxunun</string>
+    <string name="myvpn_country">Çıxış ölkəsi · %1$s</string>
+    <string name="myvpn_recheck">Keçid sorğusu göndərildi. Bağlantını yoxlayın.</string>
+    <string name="myvpn_mobile_help">Adi və ehtiyat profilləri Wi-Fi və mobil internetdə ayrı-ayrılıqda yoxlayın. Şəbəkədə hər iki giriş əlçatmazdırsa, avtomatik seçim həmin şəbəkədə əlaqəni bərpa edə bilməz.</string>
+</resources>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="myvpn_path">VPN</string>
+    <string name="myvpn_auto">Escolha automática da entrada</string>
+    <string name="myvpn_hint">Escolha o perfil normal para usar a entrada reserva, se disponível.</string>
+    <string name="myvpn_explain">Quando há uma reserva no mesmo país, o Xray verifica as duas entradas. Selecione a reserva manualmente para usar apenas essa entrada. A alteração será aplicada ao reconectar.</string>
+    <string name="myvpn_disable">Desativar</string>
+    <string name="myvpn_enable">Ativar</string>
+    <string name="myvpn_saved">Salvo. Reconecte a VPN.</string>
+    <string name="myvpn_no_response">VPN sem resposta</string>
+    <string name="myvpn_response">A VPN respondeu</string>
+    <string name="myvpn_try_other">Tente outra entrada ou rede.</string>
+    <string name="myvpn_stop">Toque para desconectar</string>
+    <string name="myvpn_start">Toque para conectar</string>
+    <string name="myvpn_country">País de saída · %1$s</string>
+    <string name="myvpn_recheck">Troca solicitada. Verifique a conexão.</string>
+    <string name="myvpn_mobile_help">Teste cada perfil, normal e reserva, no Wi-Fi e nos dados móveis. Se as duas entradas estiverem indisponíveis em uma rede, a seleção automática não conseguirá restabelecer a conexão nessa rede.</string>
+</resources>

@@ -341,6 +341,8 @@ object MmkvManager {
                 profiles = profiles,
                 currentSelection = previousSelection,
                 selectedProfile = selectedProfile,
+                myVpnGroup = subscriptionId.isNotBlank() &&
+                    com.v2ray.ang.core.MyVpnEntryRules.ownsSubscription(decodeSubscription(subscriptionId)?.url),
             )
 
             profiles.forEach { (guid, profile) ->

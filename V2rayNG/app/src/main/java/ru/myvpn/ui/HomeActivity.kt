@@ -47,6 +47,23 @@ import java.net.Socket
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import androidx.lifecycle.lifecycleScope
+import com.v2ray.ang.AppConfig
+import com.v2ray.ang.R
+import com.v2ray.ang.core.LauncherManager
+import com.v2ray.ang.core.MyVpnEntryRules
+import com.v2ray.ang.core.MyVpnReserve
+import com.v2ray.ang.dto.entities.ProfileEntry
+import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.helper.MessageHelper
+import com.v2ray.ang.util.LogUtil
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // ---------- цвета из дизайна ----------
 private val BG = Color.parseColor("#07111A")
@@ -166,7 +183,7 @@ private object Engine {
                 return -1
             }
             c.inputStream.bufferedReader().use { it.readText() }.trim()
-        } catch (e: Throwable) { lastErr = "сеть: ${e.javaClass.simpleName} ${e.message?.take(50) ?: ""}"; return -1 }
+        } catch (e: Throwable) { lastErr = "сеть: ${e.javaClass.simpleName}"; return -1 }
         val text = if (body.contains("://")) body else try { String(Base64.decode(body, Base64.DEFAULT)) } catch (e: Throwable) { body }
         val r = try { com.v2ray.ang.handler.AngConfigManager.importBatchConfig(text, subId, false) } catch (e: Throwable) { null }
         if (r == null || r.first <= 0) { lastErr = "импорт не сработал"; return -1 }
@@ -203,7 +220,7 @@ private object Engine {
 
     /** Своё приложение v2rayNG исключает из VPN, поэтому проверки идём через его локальный SOCKS. */
     fun proxy(): java.net.Proxy {
-        val port = (call(MMKV, listOf("decodeSettingsString"), "pref_socks_port").v as? String)?.toIntOrNull() ?: 10808
+        val port = SettingsManager.getSocksPort()
         return java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
     }
 
@@ -280,7 +297,7 @@ private object Acct {
         return null
     }
 
-    /** true — белые списки, false — норма, null — непонятно (нет связи) */
+    /** Compares reachability of control requests. A failure cannot identify the network policy. */
     fun jamCheck(ctx: Context): Boolean? {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
         @Suppress("DEPRECATION")
@@ -308,11 +325,6 @@ private object Acct {
     }
 }
 
-private fun vpnUpCtx(ctx: Context): Boolean {
-    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-    return cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
-}
-
 private fun myNotify(ctx: Context, id: Int, title: String, text: String) {
     try {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
@@ -336,8 +348,8 @@ private fun initDev(ctx: Context) {
     if (DEV_ID.isEmpty()) DEV_ID = try { android.provider.Settings.Secure.getString(ctx.contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: "" } catch (e: Throwable) { "" }
     DEV_MODEL = (Build.MANUFACTURER + " " + Build.MODEL).take(30)
 }
-private fun isOurSub(url: String) = url.contains("/s/") && (url.contains("://mysvyaz05.ru") || url.contains("://185.237.186.21"))
-/** К ссылке подписки MyVPN добавляем номер телефона — сервер выдаёт этому телефону его собственный ключ. */
+private fun isOurSub(url: String) = MyVpnEntryRules.ownsSubscription(url)
+/** Для привязки устройства панель получает Android ID и модель. */
 private fun withDev(url: String): String {
     if (DEV_ID.isEmpty() || !isOurSub(url) || url.contains("d=")) return url
     return url + (if (url.contains("?")) "&" else "?") + "d=" + DEV_ID + "&m=" + java.net.URLEncoder.encode(DEV_MODEL, "UTF-8")
@@ -363,32 +375,59 @@ private fun acctNotify(ctx: Context, j: org.json.JSONObject, prefs: android.cont
     prefs.edit().putStringSet("n_sent", sent).apply()
 }
 
-/** Шаг авторежима: 2 одинаковых результата подряд → переключение. Возвращает текст для показа. */
-private fun jamStep(ctx: Context, prefs: android.content.SharedPreferences): String? {
-    if (!prefs.getBoolean("jam_auto", true)) return null
-    val r = Acct.jamCheck(ctx) ?: return null
-    val cur = if (r) 1 else 0
-    val last = prefs.getInt("jam_last", -1)
-    prefs.edit().putInt("jam_last", cur).apply()
-    if (last != cur) return null
-    val variant = try { org.json.JSONObject(prefs.getString("acct", "{}") ?: "{}").optString("jam", "антиглушилка") } catch (e: Throwable) { "антиглушилка" }
-    val list = Engine.servers()
-    if (list.isEmpty()) return null
-    val sel = Engine.selected()
-    val on = prefs.getBoolean("jam_on", false)
-    if (r && !on) {
-        val target = list.firstOrNull { it.remarks.contains(variant) } ?: list.firstOrNull { it.remarks.contains("антиглушилка") } ?: return null
-        prefs.edit().putBoolean("jam_on", true).putString("jam_prev", sel ?: "").apply()
-        if (target.guid != sel) { Engine.select(target.guid); Engine.restart(ctx) }
-        return "Обнаружены ограничения связи — включили «$variant»"
+// Only legacy subscriptions without a matched reserve need an app-level switch.
+// The foreground screen and periodic worker must not restart the same session twice.
+private val switching = AtomicBoolean()
+private var lastSample: Pair<String, Boolean>? = null
+
+private suspend fun jamStep(ctx: Context, prefs: android.content.SharedPreferences): String? {
+    if (!switching.compareAndSet(false, true)) return null
+    try {
+        if (!MyVpnReserve.enabled(ctx) || !SettingsManager.isVpnMode() || SettingsManager.isRootMode()) return null
+        val guid = MmkvManager.getSelectServer() ?: return null
+        val selected = ProfileEntry(guid, MmkvManager.decodeServerConfig(guid) ?: return null)
+        val title = selected.profile.remarks
+        if (MyVpnEntryRules.manualReserve(title)) return null
+        val group = MyVpnReserve.siblings(selected)
+        if (group.isEmpty() || MyVpnReserve.match(selected, group) != null) return null
+        val prev = prefs.getString("jam_prev", null)
+        val restoring = prefs.getBoolean("jam_on", false) && MyVpnEntryRules.legacyVariant(title)
+        if (!restoring && !MyVpnEntryRules.base(title)) return null
+        val limited = Acct.jamCheck(ctx)
+        if (limited == null) {
+            lastSample = null
+            return null
+        }
+        val sample = guid to limited
+        val confirmed = lastSample == sample
+        lastSample = sample
+        if (!confirmed || limited == restoring) return null
+        val target = if (restoring) {
+            group.singleOrNull { it.guid == prev && MyVpnEntryRules.base(it.profile.remarks) }
+        } else {
+            val variant = org.json.JSONObject(prefs.getString("acct", "{}") ?: "{}")
+                .optString("jam", "антиглушилка")
+            group.singleOrNull { MyVpnEntryRules.isVariant(title, it.profile.remarks, variant) }
+                ?: group.singleOrNull { MyVpnEntryRules.isVariant(title, it.profile.remarks, "антиглушилка") }
+        } ?: return null
+        if (MessageHelper.queryOwnVpn(ctx) != true || !MyVpnReserve.enabled(ctx) ||
+            MmkvManager.getSelectServer() != guid || MmkvManager.decodeServerConfig(target.guid) == null
+        ) return null
+        lastSample = null
+        MmkvManager.setSelectServer(target.guid)
+        if (MmkvManager.getSelectServer() != target.guid) return null
+        prefs.edit().putBoolean("jam_on", limited)
+            .putString("jam_prev", if (limited) guid else null).apply()
+        LauncherManager.restartService(ctx)
+        return ctx.getString(R.string.myvpn_recheck)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        LogUtil.w(AppConfig.TAG, "MyVPN legacy profile selection failed in VPN mode", e)
+        return null
+    } finally {
+        switching.set(false)
     }
-    if (!r && on) {
-        val prev = prefs.getString("jam_prev", "") ?: ""
-        prefs.edit().putBoolean("jam_on", false).apply()
-        if (prev.isNotEmpty() && prev != sel && list.any { it.guid == prev }) { Engine.select(prev); Engine.restart(ctx) }
-        return "Ограничения сняты — вернули обычное подключение"
-    }
-    return null
 }
 
 // ---------- покупка подписки ----------
@@ -414,8 +453,8 @@ private object Pay {
 }
 
 /** Фоновая работа раз в 15 минут: сведения о подписке, напоминания, авторежим глушилки. */
-class MyVpnWorker(ctx: Context, p: androidx.work.WorkerParameters) : androidx.work.Worker(ctx, p) {
-    override fun doWork(): Result {
+class MyVpnWorker(ctx: Context, p: androidx.work.WorkerParameters) : androidx.work.CoroutineWorker(ctx, p) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val ctx = applicationContext
         val prefs = ctx.getSharedPreferences("myvpn_ui", Context.MODE_PRIVATE)
         initDev(ctx)
@@ -434,12 +473,16 @@ class MyVpnWorker(ctx: Context, p: androidx.work.WorkerParameters) : androidx.wo
                     "no" -> { myNotify(ctx, 7703, "Оплата не найдена", "Откройте MyVPN, чтобы связаться с нами"); prefs.edit().putBoolean("order_notified", true).apply() }
                 }
             }
-            if (vpnUpCtx(ctx)) {
+            if (MessageHelper.queryOwnVpn(ctx) == true) {
                 val m = jamStep(ctx, prefs)
                 if (m != null) myNotify(ctx, 7702, "MyVPN", m)
             }
-        } catch (e: Throwable) { }
-        return Result.success()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LogUtil.w(AppConfig.TAG, "MyVPN background account/VPN update failed", e)
+        }
+        Result.success()
     }
 }
 
@@ -599,6 +642,7 @@ private class Bars(ctx: Context) : View(ctx) {
 
 // ---------- экран ----------
 class HomeActivity : AppCompatActivity() {
+    private val isReserveCheck = AppConfig.ANG_PACKAGE.endsWith(".reservecheck")
     private val ui = Handler(Looper.getMainLooper())
     private val pool = Executors.newCachedThreadPool()
     private val prefs by lazy { getSharedPreferences("myvpn_ui", MODE_PRIVATE) }
@@ -646,11 +690,13 @@ class HomeActivity : AppCompatActivity() {
     private lateinit var checksAge: TextView
 
     private var running = false
-    private var jamBusy = false
+    private var daemonCheck: Job? = null
+    private var legacyCheck: Job? = null
     private var failCount = 0
     private var noNet = false
-    private var wlOn = false        // оператор включил «белые списки» (проверено: ya.ru есть, заграница нет)
-    private var wlBusy = false
+    private var onlineCheck: Job? = null
+    private var healing: Job? = null
+    private var subscriptionRefresh: Job? = null
     private var starting = false
     private var lastRx = -1L
     private var lastTx = -1L
@@ -682,7 +728,7 @@ class HomeActivity : AppCompatActivity() {
             try { requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 55) } catch (e: Throwable) { }
         }
         if (System.currentTimeMillis() - prefs.getLong("subs_at", 0) > 3600_000L) refreshSubs(false)
-        ui.postDelayed({ checkUpdate(false) }, 3000)
+        if (!isReserveCheck) ui.postDelayed({ checkUpdate(false) }, 3000)
         val stamp = try { packageManager.getPackageInfo(packageName, 0).lastUpdateTime } catch (e: Throwable) { 0L }
         if (prefs.getLong("warm", -1L) != stamp) {
             // один раз после установки/обновления: даём движку подготовиться и сразу возвращаемся
@@ -707,8 +753,24 @@ class HomeActivity : AppCompatActivity() {
         show(0)
     }
 
-    override fun onResume() { super.onResume(); reloadServers(); ui.post(tick); renderAcct(); refreshAcct(false); checkOrder(); autoTrial() }
-    override fun onPause() { super.onPause(); ui.removeCallbacks(tick) }
+    override fun onResume() {
+        super.onResume()
+        reloadServers()
+        checkDaemon()
+        ui.post(tick)
+        renderAcct()
+        refreshAcct(false)
+        checkOrder()
+        if (!isReserveCheck) autoTrial()
+    }
+
+    override fun onPause() {
+        ui.removeCallbacks(tick)
+        daemonCheck?.cancel()
+        legacyCheck?.cancel()
+        onlineCheck?.cancel()
+        super.onPause()
+    }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
@@ -768,7 +830,7 @@ class HomeActivity : AppCompatActivity() {
         c.addView(hrow().apply {
             addView(hrow(10).apply {
                 addView(icon(I_SHIELD_OK, ACC, 30))
-                addView(text("MyVPN", 20f, TXT, 2))
+                addView(text(if (isReserveCheck) getString(applicationInfo.labelRes) else "MyVPN", 20f, TXT, 2))
             }, lp(0, -2, 0, 1f))
             addView(squareBtn(I_BELL) { notifDialog() })
         })
@@ -962,7 +1024,7 @@ class HomeActivity : AppCompatActivity() {
     private fun buildNetwork(): View {
         val c = vcol(14)
         c.addView(header("Сеть"))
-        netTitle = text("Антиглушилка", 15f, TXT, 1)
+        netTitle = text(getString(R.string.myvpn_path), 15f, TXT, 1)
         netTag = text("", 12f, BG, 1).apply { setPadding(dp(10), dp(4), dp(10), dp(4)) }
         netText = text("", 13f, Color.parseColor("#E6D3A3")).apply { setLineSpacing(0f, 1.35f) }
         netCard = vcol(10).apply {
@@ -1048,9 +1110,10 @@ class HomeActivity : AppCompatActivity() {
             })
             st to ms
         }
-        CHECKS.forEachIndexed { i, (_, url, _) ->
+        val connected = running
+        CHECKS.forEachIndexed { i, (_, url, direct) ->
             pool.execute {
-                val t = httpMs(url)
+                val t = httpMs(url, connected && !direct)
                 ui.post {
                     val (st, ms) = rows[i]
                     st.removeAllViews()
@@ -1073,7 +1136,7 @@ class HomeActivity : AppCompatActivity() {
                 background = box(ACC_BG, 28); layoutParams = LinearLayout.LayoutParams(dp(84), dp(84))
                 addView(IconView(context, I_SHIELD_OK, ACC), FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER))
             })
-            addView(text("MyVPN Mobile", 20f, TXT, 2))
+            addView(text(getString(applicationInfo.labelRes), 20f, TXT, 2))
             addView(text("Защита и антиглушилка для телефона", 13f, MUTED))
         })
         fun item(paths: List<String>, title: String, sub: String, color: Int, action: () -> Unit) = card().apply {
@@ -1085,12 +1148,14 @@ class HomeActivity : AppCompatActivity() {
         c.addView(item(I_GLOBE, "Добавить подписку", "Вставить ссылку MyVPN", ACC) { subDialog() })
         c.addView(item(I_PULSE, "Маршрутизация", "Российские сайты — напрямую", VIOLET) { show(2) })
         c.addView(item(I_GLOBE, "Обновить серверы", "Получить новые страны и способы подключения", ACC) { refreshSubs(true) })
-        c.addView(item(I_BOLT, "Обновления", "Проверить новую версию", ACC) { checkUpdate(true) })
+        if (!isReserveCheck) {
+            c.addView(item(I_BOLT, "Обновления", "Проверить новую версию", ACC) { checkUpdate(true) })
+        }
         c.addView(item(I_HELP, "Помощь", "Не подключается, медленно, как продлить", AMBER) { helpDialog() })
             c.addView(item(I_USER, "Пригласить друга", "Бонусные дни за каждого друга", VIOLET) { inviteDialog() })
         c.addView(item(I_BOLT, "Партнёрская программа", "Для блогеров: % с каждой оплаты", AMBER) { partnerOpen() })
         c.addView(item(I_PULSE, "Мой трафик", "Сколько потрачено и какие сервисы", ACC) { trafficDialog() })
-        c.addView(item(I_SHIELD, "Авторежим глушилки", "Сам включает защиту при белых списках", AMBER) { jamDialog() })
+        c.addView(item(I_SHIELD, getString(R.string.myvpn_auto), getString(R.string.myvpn_hint), AMBER) { jamDialog() })
         c.addView(item(I_GEAR, "Расширенные настройки", "Для опытных пользователей", SOFT) { openEngine() })
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Throwable) { "" }
         c.addView(text("Версия $ver · сборка ${BUILD_NO % 100000}", 12f, MUTED).apply { gravity = Gravity.CENTER }, lp(top = 10))
@@ -1324,7 +1389,11 @@ class HomeActivity : AppCompatActivity() {
             com.v2ray.ang.handler.MmkvManager.encodeSettings(com.v2ray.ang.AppConfig.PREF_ROUTING_DOMAIN_STRATEGY, "AsIs")
             com.v2ray.ang.handler.MmkvManager.encodeSettings(com.v2ray.ang.AppConfig.PREF_DOMESTIC_DNS, "77.88.8.8,77.88.8.1")
             prefs.edit().putInt("ru_routing_v", RU_ROUTING_VER).apply()
-            if (vpnUp()) Engine.restart(this)
+            lifecycleScope.launch {
+                if (MessageHelper.queryOwnVpn(applicationContext) == true) {
+                    LauncherManager.restartService(this@HomeActivity)
+                }
+            }
         } catch (e: Throwable) { }
     }
 
@@ -1332,53 +1401,51 @@ class HomeActivity : AppCompatActivity() {
     private var healAt = 0L
     /** Связи нет: тихо обновляем серверы; если адрес входа поменялся — сами переподключаемся. */
     private fun autoHeal() {
-        val now = System.currentTimeMillis()
-        if (now - healAt < 10 * 60_000L) return
+        val now = SystemClock.elapsedRealtime()
+        if (healing?.isActive == true || subscriptionRefresh?.isActive == true ||
+            (healAt != 0L && now - healAt < 10 * 60_000L)
+        ) return
+        val selected = current()?.guid ?: return
         healAt = now
-        val g0 = Engine.selected()
-        val before = try { g0?.let { com.v2ray.ang.handler.MmkvManager.decodeServerConfig(it)?.server } } catch (e: Throwable) { null }
-        val selRemarks = current()?.remarks
-        pool.execute {
-            val n = Engine.refreshSubsNow()
-            ui.post {
-                if (isFinishing || n < 0) return@post
-                prefs.edit().putLong("subs_at", System.currentTimeMillis()).apply()
-                val list = Engine.servers()
-                val sel = Engine.selected()
-                if (list.isNotEmpty() && list.none { it.guid == sel }) {
-                    val pick = list.firstOrNull { it.remarks == selRemarks } ?: list.first()
-                    Engine.select(pick.guid)
-                }
-                reloadServers()
-                val g1 = Engine.selected()
-                val after = try { g1?.let { com.v2ray.ang.handler.MmkvManager.decodeServerConfig(it)?.server } } catch (e: Throwable) { null }
-                if (running && after != null && after != before) {
-                    toast("Серверы обновились — переподключаюсь")
-                    Engine.stop(this)
-                    ui.postDelayed({ if (!running && !isFinishing) onPower() }, 2500)
-                }
+        healing = lifecycleScope.launch {
+            val reconnect = withContext(Dispatchers.IO) {
+                if (MmkvManager.getSelectServer() != selected) return@withContext null
+                val old = MmkvManager.decodeServerConfig(selected) ?: return@withContext null
+                val oldEntry = ProfileEntry(selected, old)
+                // Leave a running pair to Xray even when the subscription server is unreachable.
+                if (MyVpnReserve.enabled(applicationContext) &&
+                    MyVpnReserve.match(oldEntry, MyVpnReserve.siblings(oldEntry)) != null
+                ) return@withContext null
+                if (Engine.refreshSubsNow() < 0) return@withContext null
+                val id = MmkvManager.getSelectServer() ?: return@withContext null
+                val updated = MmkvManager.decodeServerConfig(id) ?: return@withContext null
+                if (updated.subscriptionId != old.subscriptionId ||
+                    !MyVpnEntryRules.sameVariant(updated.remarks, old.remarks)
+                ) return@withContext null
+                old.duplicateIdentity() != updated.duplicateIdentity()
+            } ?: return@launch
+            if (isFinishing || isDestroyed) return@launch
+            reloadServers()
+            if (running && noNet && reconnect && !starting) {
+                LauncherManager.restartService(this@HomeActivity)
             }
         }
     }
 
     private fun refreshSubs(manual: Boolean) {
+        if (subscriptionRefresh?.isActive == true || healing?.isActive == true) return
         if (manual) toast("Обновляю серверы…")
-        val selRemarks = current()?.remarks
-        pool.execute {
-            val n = Engine.refreshSubsNow()
-            ui.post {
-                if (isFinishing) return@post
-                if (n >= 0) prefs.edit().putLong("subs_at", System.currentTimeMillis()).apply()
-                val list = Engine.servers()
-                val sel = Engine.selected()
-                if (list.isNotEmpty() && list.none { it.guid == sel }) {
-                    val pick = list.firstOrNull { it.remarks == selRemarks } ?: list.first()
-                    Engine.select(pick.guid)
-                }
-                reloadServers()
-                if (manual) toast(if (n < 0) "Не удалось обновить — проверьте интернет" else "Серверы обновлены: ${list.size}")
-                refreshAcct(true)
+        subscriptionRefresh = lifecycleScope.launch {
+            val (n, refreshed) = withContext(Dispatchers.IO) {
+                Engine.refreshSubsNow() to Engine.servers()
             }
+            if (isFinishing || isDestroyed) return@launch
+            if (n >= 0) prefs.edit().putLong("subs_at", System.currentTimeMillis()).apply()
+            // The import transaction already resolves selection within the replaced subscription.
+            // A missing GUID must never trigger a second search through unrelated subscriptions.
+            reloadServers(refreshed)
+            if (manual) toast(if (n < 0) "Не удалось обновить — проверьте интернет" else "Серверы обновлены: ${refreshed.size}")
+            refreshAcct(true)
         }
     }
 
@@ -1691,8 +1758,8 @@ class HomeActivity : AppCompatActivity() {
     /** Помощь: ответы на частые вопросы — открываются даже без интернета. */
         private fun helpDialog() {
             val qa = listOf(
-                "Не подключается" to "1. Профиль → «Обновить серверы».\n2. На вкладке «Страны» выберите другую страну.\n3. Если мобильный интернет «урезан» (работают только WhatsApp, Яндекс и Госуслуги) — выберите «антиглушилку» на вкладке «Страны» или включите «Авторежим глушилки» в профиле.\n4. Выключите и снова включите VPN.",
-                "На 4G не работает, на Wi-Fi работает" to "Скорее всего, оператор включил «белые списки»: на мобильном интернете работают только разрешённые российские сайты (Яндекс, Госуслуги, банки). Обычные VPN, и MyVPN тоже, такие ограничения не обходят.\n\nПодключитесь к Wi-Fi или подождите — когда ограничение снимут, VPN заработает сам. Приложение подскажет, если увидит такие ограничения.",
+                "Не подключается" to getString(R.string.myvpn_explain) + "\n\n" + getString(R.string.myvpn_try_other),
+                "На 4G не работает, на Wi-Fi работает" to getString(R.string.myvpn_mobile_help),
             "Работает медленно" to "Выберите другую страну на вкладке «Страны». Если медленно везде — проверьте интернет без VPN: вечером у операторов скорость бывает ниже.",
                 "VPN сам отключается" to "Телефон закрывает приложения, чтобы экономить батарею.\n\nОткройте: Настройки → Приложения → MyVPN → Батарея → «Без ограничений».",
                 "Не открывается банк или Госуслуги" to "Российские сайты и так идут напрямую, мимо VPN. Если приложение банка всё равно не открывается — выключите VPN на время оплаты.",
@@ -1756,14 +1823,20 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun jamDialog() {
-        val on = prefs.getBoolean("jam_auto", true)
-        AlertDialog.Builder(this)
-            .setTitle("🛡️ Авторежим глушилки")
-            .setMessage("Когда оператор включает белые списки (Яндекс открывается, а остальной интернет — нет), приложение само переключается на сервер-антиглушилку. Когда ограничения снимают — возвращается обратно.\n\nСейчас: " + (if (on) "включён" else "выключен"))
-            .setPositiveButton(if (on) "Выключить" else "Включить") { _, _ ->
-                prefs.edit().putBoolean("jam_auto", !on).apply(); toast(if (on) "Авторежим выключен" else "Авторежим включён")
-            }
-            .setNegativeButton("Закрыть", null).show()
+        lifecycleScope.launch {
+            val on = withContext(Dispatchers.IO) { MyVpnReserve.enabled(applicationContext) }
+            if (isFinishing || isDestroyed) return@launch
+            AlertDialog.Builder(this@HomeActivity)
+                .setTitle(R.string.myvpn_auto)
+                .setMessage(R.string.myvpn_explain)
+                .setPositiveButton(if (on) R.string.myvpn_disable else R.string.myvpn_enable) { _, _ ->
+                    lifecycleScope.launch {
+                        val ok = withContext(Dispatchers.IO) { MyVpnReserve.setEnabled(!on) }
+                        toast(getString(if (ok) R.string.myvpn_saved else R.string.toast_failure))
+                    }
+                }
+                .setNegativeButton(R.string.action_cancel, null).show()
+        }
     }
 
     private fun notifDialog() {
@@ -1783,8 +1856,7 @@ class HomeActivity : AppCompatActivity() {
                 for (i in 0 until ann.length()) { val a = ann.optJSONObject(i) ?: continue; sb.append("📢 ").append(a.optString("text")).append("\n\n") }
             } else sb.append("\nНовых объявлений нет.")
         } else sb.append("Уведомлений пока нет.\n\nКупите подписку кнопкой «Купить» на главном экране или добавьте ссылку в Профиле.")
-        if (running && noNet && wlOn) sb.append("\n\n⚠️ Оператор включил «белые списки» на мобильном интернете. Подключитесь к Wi-Fi или подождите — серверы MyVPN в порядке.")
-        else if (running && noNet) sb.append("\n\n⚠️ Сейчас нет связи через сервер. Выберите другой вариант в «Странах».")
+        if (running && noNet) sb.append("\n\n").append(getString(R.string.myvpn_try_other))
         AlertDialog.Builder(this).setTitle("🔔 Уведомления").setMessage(sb.toString().trim())
             .setPositiveButton("ОК", null)
             .setNeutralButton("Обновить") { _, _ -> refreshAcct(true); toast("Обновляю…") }
@@ -1793,26 +1865,53 @@ class HomeActivity : AppCompatActivity() {
         renderAcct()
     }
 
-    private fun vpnUp(): Boolean {
-        if (Build.VERSION.SDK_INT < 23) return running
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-        for (n in cm.allNetworks) {
-            val cap = cm.getNetworkCapabilities(n) ?: continue
-            if (cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return true
+    private fun checkDaemon() {
+        if (daemonCheck?.isActive == true) return
+        daemonCheck = lifecycleScope.launch {
+            val up = MessageHelper.queryOwnVpn(applicationContext) ?: return@launch
+            if (up == running) {
+                if (up && latency < 0 && failCount == 0) refreshOnline()
+                return@launch
+            }
+            running = up
+            starting = false
+            power.busy = false
+            if (up) {
+                if (prefs.getLong("since", 0L) == 0L) {
+                    prefs.edit().putLong("since", System.currentTimeMillis()).apply()
+                }
+                diagTv.text = ""
+                refreshOnline()
+            } else {
+                prefs.edit().putLong("since", 0L).apply()
+                invalidateChecks()
+                downSpark.clear()
+                upSpark.clear()
+            }
         }
-        return false
     }
 
     private fun onPower() {
         if (starting) return
         if (running) {
+            invalidateChecks()
             Engine.stop(this); starting = true; power.busy = true
             ui.postDelayed({ starting = false; power.busy = false }, 2500)
             return
         }
         if (servers.isEmpty()) reloadServers()
         if (servers.isEmpty()) { toast("Сначала добавьте подписку MyVPN"); subDialog(); return }
-        if (Engine.selected() == null) Engine.select(servers[0].guid)
+        val selected = Engine.selected()
+        if (selected == null) {
+            servers.firstOrNull()?.let { Engine.select(it.guid) }
+        } else if (servers.none { it.guid == selected }) {
+            reloadServers()
+            if (current() == null) {
+                toast(getString(R.string.toast_server_not_found_in_group))
+                show(1)
+                return
+            }
+        }
         val prep = try { VpnService.prepare(this) } catch (e: Throwable) { null }
         if (prep != null) startActivityForResult(prep, 77) else doStart()
     }
@@ -1851,6 +1950,8 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun choose(s: Srv) {
+        invalidateChecks()
+        prefs.edit().putBoolean("jam_on", false).remove("jam_prev").apply()
         Engine.select(s.guid)
         if (running) Engine.restart(this)
         renderList(); updateServerCard(); show(0)
@@ -1862,19 +1963,27 @@ class HomeActivity : AppCompatActivity() {
         choose(best)
     }
 
-    private fun reloadServers() {
+    private fun reloadServers(refreshed: List<Srv> = Engine.servers()) {
         val old = servers.associateBy { it.guid }
-        servers = Engine.servers().onEach { s -> old[s.guid]?.let { s.ping = it.ping } }
+        servers = refreshed.onEach { s -> old[s.guid]?.let { s.ping = it.ping } }
         renderList(); updateServerCard()
     }
 
-    private fun current(): Srv? { val g = Engine.selected(); return servers.firstOrNull { it.guid == g } ?: servers.firstOrNull() }
+    private fun current(): Srv? {
+        val selected = Engine.selected() ?: return servers.firstOrNull()
+        return servers.firstOrNull { it.guid == selected }
+    }
 
     private fun updateServerCard() {
         if (!::srvName.isInitialized) return
         val s = current()
         if (s == null) {
-            srvCode.text = "?"; srvName.text = "Нет серверов"; srvSub.text = "Добавьте подписку в профиле"; srvPing.text = "—"; srvBars.level = 0
+            srvCode.text = "?"
+            srvName.text = if (servers.isEmpty()) "Нет серверов" else getString(R.string.title_server)
+            srvSub.text = if (servers.isEmpty()) "Добавьте подписку в профиле" else getString(R.string.toast_server_not_found_in_group)
+            srvPing.text = "—"
+            srvBars.level = 0
+            if (::exitCode.isInitialized) { exitCode.text = "—"; exitName.text = "—" }
             return
         }
         srvCode.text = s.code; srvName.text = s.name
@@ -1908,16 +2017,26 @@ class HomeActivity : AppCompatActivity() {
         } catch (e: Throwable) { -1 }
     }
 
-    private fun open(url: String): HttpURLConnection =
-        (if (running) URL(url).openConnection(Engine.proxy()) else URL(url).openConnection()) as HttpURLConnection
-
-    private fun httpMs(url: String): Long = try {
+    private fun httpMs(url: String, tunneled: Boolean): Long {
         val t = SystemClock.elapsedRealtime()
-        val c = open(url)
-        c.connectTimeout = 5000; c.readTimeout = 5000; c.instanceFollowRedirects = false
-        c.requestMethod = "GET"; c.responseCode; c.disconnect()
-        SystemClock.elapsedRealtime() - t
-    } catch (e: Throwable) { -1 }
+        return try {
+            val proxy = if (tunneled) Engine.proxy() else java.net.Proxy.NO_PROXY
+            val connection = URL(url).openConnection(proxy) as HttpURLConnection
+            try {
+                connection.connectTimeout = 4000
+                connection.readTimeout = 4000
+                connection.instanceFollowRedirects = false
+                connection.useCaches = false
+                if (MyVpnEntryRules.checkSucceeded(connection.responseCode, url.endsWith("/generate_204"))) {
+                    SystemClock.elapsedRealtime() - t
+                } else -1L
+            } finally {
+                connection.disconnect()
+            }
+        } catch (_: java.io.IOException) {
+            -1L
+        }
+    }
 
     private fun fmt(mbit: Double) = if (mbit >= 100) String.format(Locale("ru"), "%.0f", mbit) else String.format(Locale("ru"), "%.1f", mbit)
 
@@ -1931,21 +2050,24 @@ class HomeActivity : AppCompatActivity() {
     private var tickN = 0
     private val tick = object : Runnable {
         override fun run() {
-            val up = vpnUp()
-            if (up != running) {
-                running = up
-                starting = false; power.busy = false
-                if (up) { prefs.edit().putLong("since", System.currentTimeMillis()).apply(); diagTv.text = ""; refreshOnline() }
-                else { prefs.edit().putLong("since", 0L).apply(); latency = -1; ipTv.text = ""; downSpark.clear(); upSpark.clear(); failCount = 0; noNet = false; wlOn = false }
-            }
-            if (up && prefs.getLong("since", 0L) == 0L) prefs.edit().putLong("since", System.currentTimeMillis()).apply()
+            if (starting || tickN % 5 == 0) checkDaemon()
             power.on = running
             power.label = if (running) timerText() else if (starting) "…" else "Старт"
-            pill.text = if (running && noNet && wlOn) "Оператор ограничил интернет" else if (running && noNet) "Нет связи с сервером" else if (running && prefs.getBoolean("jam_on", false)) "Защищено · режим глушилки" else if (running) "Защищено · антиглушилка активна" else if (starting) "Подключение…" else "Не защищено"
-            val pc = if (running && noNet) CORAL else if (running) ACC else AMBER
+            pill.text = when {
+                running && noNet -> getString(R.string.myvpn_no_response)
+                running && latency < 0 -> getString(R.string.connection_test_testing)
+                running -> getString(R.string.myvpn_response)
+                starting -> getString(R.string.connection_test_testing)
+                else -> getString(R.string.connection_not_connected)
+            }
+            val pc = if (running && noNet) CORAL else if (running && latency >= 0) ACC else AMBER
             pill.setTextColor(pc); pillDot.background = box(pc, 999)
             pillBox.background = box(if (running && noNet) Color.parseColor("#2A1414") else if (running) ACC_BG else Color.parseColor("#2A1E12"), 999)
-            hintTv.text = if (running && noNet && wlOn) "На мобильном интернете включены «белые списки» — работают только разрешённые российские сайты. Подключитесь к Wi-Fi или подождите: VPN заработает сам, когда ограничение снимут" else if (running && noNet) "Выберите другой сервер в «Странах» или переподключитесь" else if (running) "Нажмите, чтобы отключить" else "Нажмите, чтобы подключиться"
+            hintTv.text = when {
+                running && noNet -> getString(R.string.myvpn_try_other)
+                running -> getString(R.string.myvpn_stop)
+                else -> getString(R.string.myvpn_start)
+            }
             // скорость
             val rx = TrafficStats.getTotalRxBytes(); val tx = TrafficStats.getTotalTxBytes()
             if (running && lastRx >= 0 && rx >= lastRx) {
@@ -1956,17 +2078,19 @@ class HomeActivity : AppCompatActivity() {
             lastRx = rx; lastTx = tx
             // антиглушилка
             netCard.background = box(Color.parseColor(if (running) "#1E1A0E" else "#0F1D29"), 18, 1, Color.parseColor(if (running) "#6B5416" else "#1E3242"))
-            netTag.text = if (running) "Работает" else "Выкл"
-            netTag.background = box(if (running) AMBER else LINE, 999)
+            netTag.text = pill.text
+            netTag.background = box(if (running) pc else LINE, 999)
             netTag.setTextColor(if (running) Color.parseColor("#1E1A0E") else SOFT)
-            netText.text = if (running) "Защищённое соединение работает даже когда оператор включает белые списки."
-                           else "Включите VPN — приложение само выберет обходной маршрут, если оператор включит белые списки."
+            netText.text = getString(if (noNet) R.string.myvpn_try_other else R.string.myvpn_hint)
             tickN++
-            if (running && !jamBusy && tickN % 60 == 30) {
-                jamBusy = true
-                pool.execute {
-                    val m = try { jamStep(applicationContext, prefs) } catch (e: Throwable) { null }
-                    ui.post { jamBusy = false; if (m != null) { toast(m); myNotify(this@HomeActivity, 7702, "MyVPN", m); reloadServers() } }
+            if (running && legacyCheck?.isActive != true && tickN % 60 == 30) {
+                legacyCheck = lifecycleScope.launch {
+                    val message = withContext(Dispatchers.IO) {
+                        jamStep(applicationContext, prefs)
+                    } ?: return@launch
+                    toast(message)
+                    myNotify(this@HomeActivity, 7702, "MyVPN", message)
+                    reloadServers()
                 }
             }
             if (running && (tickN % 15 == 0 || (failCount > 0 && tickN % 5 == 0))) refreshOnline()
@@ -1975,47 +2099,67 @@ class HomeActivity : AppCompatActivity() {
         }
     }
 
+    private fun invalidateChecks() {
+        legacyCheck?.cancel()
+        onlineCheck?.cancel()
+        healing?.cancel()
+        failCount = 0
+        latency = -1
+        noNet = false
+        ipTv.text = ""
+        hop1.text = "—"
+        hop2.text = "—"
+        totalTv.text = "—"
+    }
+
     private fun refreshOnline() {
-        val s = current()
-        pool.execute {
-            val lat = httpMs("https://www.gstatic.com/generate_204")
-            val first = tcpMs(s?.host, s?.port)
-            val ip = try {
-                val c = open("https://ipapi.co/country/")
-                c.setRequestProperty("User-Agent", "MyVPN")
-                c.connectTimeout = 5000; c.readTimeout = 5000
-                c.inputStream.bufferedReader().use { it.readText().trim() }
-            } catch (e: Throwable) { "" }
-            ui.post {
-                latency = lat
-                if (running) {
-                    if (lat < 0) failCount++ else failCount = 0
-                    val was = noNet
-                    noNet = failCount >= 2
-                    if (noNet && !was) autoHeal()
-                    if (noNet && !was) {
-                        toast("Нет связи через сервер — проверяю мобильный интернет…")
-                        if (!wlBusy) { wlBusy = true
-                            pool.execute {
-                                val r = try { Acct.jamCheck(this@HomeActivity) } catch (e: Throwable) { null }
-                                ui.post { wlBusy = false; wlOn = (r == true) && noNet
-                                    if (wlOn) toast("Оператор ограничил мобильный интернет («белые списки»). Подключитесь к Wi-Fi") }
-                            } }
-                    }
-                    if (!noNet) wlOn = false
-                    if (noNet) { ipTv.text = "" }
-                }
-                if (running && !noNet) {
-                    val code = ip.uppercase(Locale.ROOT).take(2)
-                    val name = if (code.length == 2 && code.all { it in 'A'..'Z' }) Country.detect(code)[1] else (s?.name ?: "")
-                    ipTv.text = if (name.isNotEmpty()) "Вы в сети как: $name" else ""
-                }
-                hop1.text = if (first >= 0) "$first мс" else "—"
-                hop2.text = if (lat >= 0 && first >= 0) "${maxOf(lat - first, 1)} мс" else "—"
-                totalTv.text = if (lat >= 0) "$lat мс" else "—"
-                updateServerCard()
-            }
+        if (!running || onlineCheck?.isActive == true) return
+        val selected = current() ?: return
+        onlineCheck = lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                if (MmkvManager.getSelectServer() != selected.guid) return@withContext null
+                val latency = httpMs(AppConfig.DELAY_TEST_URL, true).takeIf { it >= 0 }
+                    ?: httpMs("https://cp.cloudflare.com/generate_204", true)
+                // The selected profile stays constant while Xray may send a request through either entry.
+                val entry = MmkvManager.decodeServerConfig(selected.guid)?.let { ProfileEntry(selected.guid, it) }
+                val paired = entry != null && MyVpnReserve.enabled(applicationContext) &&
+                    MyVpnReserve.match(entry, MyVpnReserve.siblings(entry)) != null
+                val entryMs = if (paired) -1L else tcpMs(selected.host, selected.port)
+                val country = if (latency < 0) "" else countryThroughTunnel()
+                if (MmkvManager.getSelectServer() == selected.guid) Triple(latency, entryMs, country) else null
+            } ?: return@launch
+            if (!running || isFinishing || isDestroyed) return@launch
+            val (lat, first, ip) = result
+            latency = lat
+            failCount = if (lat < 0) (failCount + 1).coerceAtMost(2) else 0
+            val wasDown = noNet
+            noNet = failCount >= 2
+            if (noNet && !wasDown) autoHeal()
+            val code = ip.uppercase(Locale.ROOT)
+            ipTv.text = if (lat >= 0 && code.length == 2 && code.all { it in 'A'..'Z' }) {
+                getString(R.string.myvpn_country, Country.detect(code)[1])
+            } else ""
+            // A successful TCP handshake is not a measurement of the international hop.
+            hop1.text = if (first >= 0) getString(R.string.server_test_delay_value, first) else "—"
+            hop2.text = "—"
+            totalTv.text = if (lat >= 0) getString(R.string.server_test_delay_value, lat) else "—"
+            updateServerCard()
         }
+    }
+
+    private fun countryThroughTunnel(): String = try {
+        val c = URL("https://ipapi.co/country/").openConnection(Engine.proxy()) as HttpURLConnection
+        try {
+            c.setRequestProperty("User-Agent", "MyVPN")
+            c.connectTimeout = 3000
+            c.readTimeout = 3000
+            c.instanceFollowRedirects = false
+            if (c.responseCode == 200) c.inputStream.bufferedReader().use { it.readLine().orEmpty().trim() } else ""
+        } finally {
+            c.disconnect()
+        }
+    } catch (_: java.io.IOException) {
+        ""
     }
 
     override fun onDestroy() { super.onDestroy(); pool.shutdownNow() }

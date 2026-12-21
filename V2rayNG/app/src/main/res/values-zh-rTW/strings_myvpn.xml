@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="myvpn_path">VPN</string>
+    <string name="myvpn_auto">自動選擇入口</string>
+    <string name="myvpn_hint">選擇一般設定以使用可用的備用入口。</string>
+    <string name="myvpn_explain">同一國家有相符的備用設定時，Xray 會檢查兩個入口。手動選擇備用設定即可只用該入口。重新連線後生效。</string>
+    <string name="myvpn_disable">關閉</string>
+    <string name="myvpn_enable">開啟</string>
+    <string name="myvpn_saved">已儲存，請重新連線。</string>
+    <string name="myvpn_no_response">VPN 無回應</string>
+    <string name="myvpn_response">VPN 有回應</string>
+    <string name="myvpn_try_other">請試用其他入口或網路。</string>
+    <string name="myvpn_stop">點選中斷連線</string>
+    <string name="myvpn_start">點選連線</string>
+    <string name="myvpn_country">出口國家 · %1$s</string>
+    <string name="myvpn_recheck">已要求切換，請檢查連線。</string>
+    <string name="myvpn_mobile_help">分別透過 Wi-Fi 和行動數據測試一般設定檔與備用設定檔。如果某個網路的兩個入口都無法使用，自動選擇無法在該網路上恢復連線。</string>
+</resources>

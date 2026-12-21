@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="myvpn_path">VPN</string>
+    <string name="myvpn_auto">انتخاب خودکار ورودی</string>
+    <string name="myvpn_hint">برای استفاده از ورودی پشتیبان، نمایه عادی را انتخاب کنید.</string>
+    <string name="myvpn_explain">اگر برای همان کشور نمایه پشتیبان وجود داشته باشد، Xray هر دو ورودی را بررسی می‌کند. برای استفاده از ورودی دوم، نمایه پشتیبان را انتخاب کنید. تغییر پس از اتصال دوباره اعمال می‌شود.</string>
+    <string name="myvpn_disable">خاموش کردن</string>
+    <string name="myvpn_enable">روشن کردن</string>
+    <string name="myvpn_saved">ذخیره شد. دوباره وصل شوید.</string>
+    <string name="myvpn_no_response">VPN پاسخ نداد</string>
+    <string name="myvpn_response">VPN پاسخ داد</string>
+    <string name="myvpn_try_other">ورودی یا شبکه دیگری را امتحان کنید.</string>
+    <string name="myvpn_stop">برای قطع اتصال بزنید</string>
+    <string name="myvpn_start">برای اتصال بزنید</string>
+    <string name="myvpn_country">کشور خروجی · %1$s</string>
+    <string name="myvpn_recheck">درخواست تغییر ارسال شد. اتصال را بررسی کنید.</string>
+    <string name="myvpn_mobile_help">نمایه معمولی و پشتیبان را جداگانه با وای‌فای و داده تلفن همراه آزمایش کنید. اگر در یک شبکه هر دو ورودی از دسترس خارج باشند، انتخاب خودکار نمی‌تواند اتصال را در آن شبکه برقرار کند.</string>
+</resources>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="myvpn_path">VPN</string>
+    <string name="myvpn_auto">گزینش خودکار ورودی</string>
+    <string name="myvpn_hint">سی استفاده ز ورودی پشتیبان، نمایه عادی نِه انتخاب کُن.</string>
+    <string name="myvpn_explain">اگه سی همو کشور نمایه پشتیبان هَس، Xray هر دوتا ورودی نِه بررسی اِکُنه. سی استفاده ز ورودی دوم، نمایه پشتیبان نِه انتخاب کُن. تغییر بعد ز وصل دوباره اعمال اِبو.</string>
+    <string name="myvpn_disable">خاموش کُن</string>
+    <string name="myvpn_enable">روشن کُن</string>
+    <string name="myvpn_saved">ذخیره وابید. دُواره وصل بو.</string>
+    <string name="myvpn_no_response">VPN جواب نِدا</string>
+    <string name="myvpn_response">VPN جواب دا</string>
+    <string name="myvpn_try_other">ورودی یا شبکه دیگه نِه امتحان کُن.</string>
+    <string name="myvpn_stop">سی قطع اتصال بزن</string>
+    <string name="myvpn_start">سی وصل وابیدن بزن</string>
+    <string name="myvpn_country">کشور خروجی · %1$s</string>
+    <string name="myvpn_recheck">درخواست تغییر فرستاده وابید. اتصال نِه بررسی کُن.</string>
+    <string name="myvpn_mobile_help">نمایه عادی و پشتیبان نِه جدا جدا وا وای‌فای و اینترنت گوشی آزمایش کُن. اگه هر دوتا ورودی و یه شبکه در دسترس نَبو، گزینش خودکار نیتونه اتصال نِه و او شبکه برگردونه.</string>
+</resources>

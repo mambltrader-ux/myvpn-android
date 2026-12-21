@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="myvpn_path">VPN</string>
+    <string name="myvpn_auto">Automatic entry selection</string>
+    <string name="myvpn_hint">Select the regular profile to use a second entry if available.</string>
+    <string name="myvpn_explain">With a matching backup in the same country, Xray checks both entries. Select the backup profile manually to use only that entry. Changes take effect on reconnect.</string>
+    <string name="myvpn_disable">Turn off</string>
+    <string name="myvpn_enable">Turn on</string>
+    <string name="myvpn_saved">Saved. Reconnect to apply.</string>
+    <string name="myvpn_no_response">No VPN response</string>
+    <string name="myvpn_response">VPN responded</string>
+    <string name="myvpn_try_other">Try another entry or network.</string>
+    <string name="myvpn_stop">Tap to disconnect</string>
+    <string name="myvpn_start">Tap to connect</string>
+    <string name="myvpn_country">Exit country · %1$s</string>
+    <string name="myvpn_recheck">Switch requested. Check the connection.</string>
+    <string name="myvpn_mobile_help">Try the regular and backup profiles separately on Wi-Fi and mobile data. If both entries are unreachable on one network, automatic selection cannot restore access on that network.</string>
+</resources>

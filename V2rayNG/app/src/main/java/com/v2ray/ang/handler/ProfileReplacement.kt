@@ -1,5 +1,7 @@
 package com.v2ray.ang.handler
 
+import com.v2ray.ang.core.MyVpnEntryRules
+import com.v2ray.ang.core.MyVpnReserve
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.extension.isGroupType
 
@@ -13,10 +15,35 @@ internal object ProfileReplacement {
         profiles: Map<String, ProfileItem>,
         currentSelection: String?,
         selectedProfile: ProfileItem?,
+        myVpnGroup: Boolean = false,
     ): String? {
         if (profiles.isEmpty()) return null
-        if (currentSelection.isNullOrBlank()) return profiles.keys.first()
+        if (currentSelection.isNullOrBlank()) {
+            if (myVpnGroup) MyVpnReserve.initialSelection(profiles)?.let { return it }
+            return profiles.keys.first()
+        }
         if (selectedProfile == null) return null
+
+        if (myVpnGroup && !selectedProfile.configType.isGroupType()) {
+            // Different exits often share a host and port. Never use those fields as country IDs.
+            val sameCountry = profiles.entries.filter { (_, candidate) ->
+                candidate.subscriptionId == selectedProfile.subscriptionId &&
+                    candidate.configType == selectedProfile.configType &&
+                    MyVpnEntryRules.sameCountry(candidate.remarks, selectedProfile.remarks)
+            }
+            val matching = sameCountry.filter { (_, candidate) ->
+                MyVpnEntryRules.sameVariant(candidate.remarks, selectedProfile.remarks)
+            }
+            if (matching.isNotEmpty()) {
+                return matching.singleOrNull()?.key ?: matching.singleOrNull { (_, candidate) ->
+                    candidate.duplicateIdentity() == selectedProfile.duplicateIdentity()
+                }?.key
+            }
+            // If a variant disappears, only the unique base of this country can replace it.
+            return sameCountry.singleOrNull { (_, candidate) ->
+                MyVpnEntryRules.base(candidate.remarks)
+            }?.key
+        }
 
         if (selectedProfile.remarks.isNotBlank()) {
             profiles.entries.firstOrNull { (_, candidate) ->

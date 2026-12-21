@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="myvpn_path">VPN</string>
+    <string name="myvpn_auto">স্বয়ংক্রিয় প্রবেশপথ নির্বাচন</string>
+    <string name="myvpn_hint">বিকল্প প্রবেশপথ ব্যবহার করতে সাধারণ প্রোফাইল বেছে নিন।</string>
+    <string name="myvpn_explain">একই দেশের বিকল্প প্রোফাইল থাকলে Xray দুটি প্রবেশপথ যাচাই করে। শুধু বিকল্পটি ব্যবহার করতে সেটি বেছে নিন। আবার সংযোগ করলে পরিবর্তন কার্যকর হবে।</string>
+    <string name="myvpn_disable">বন্ধ করুন</string>
+    <string name="myvpn_enable">চালু করুন</string>
+    <string name="myvpn_saved">সংরক্ষিত। আবার সংযোগ করুন।</string>
+    <string name="myvpn_no_response">VPN সাড়া দেয়নি</string>
+    <string name="myvpn_response">VPN সাড়া দিয়েছে</string>
+    <string name="myvpn_try_other">অন্য প্রবেশপথ বা নেটওয়ার্ক ব্যবহার করুন।</string>
+    <string name="myvpn_stop">বিচ্ছিন্ন করতে চাপুন</string>
+    <string name="myvpn_start">সংযোগ করতে চাপুন</string>
+    <string name="myvpn_country">প্রস্থানের দেশ · %1$s</string>
+    <string name="myvpn_recheck">বদলের অনুরোধ করা হয়েছে। সংযোগ যাচাই করুন।</string>
+    <string name="myvpn_mobile_help">ওয়াই-ফাই ও মোবাইল ডেটায় সাধারণ ও বিকল্প প্রোফাইল আলাদা করে পরীক্ষা করুন। কোনো নেটওয়ার্কে দুটি প্রবেশপথই বন্ধ থাকলে স্বয়ংক্রিয় নির্বাচন সেখানে সংযোগ ফেরাতে পারবে না।</string>
+</resources>

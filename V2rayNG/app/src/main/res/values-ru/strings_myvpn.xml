@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="myvpn_path">VPN</string>
+    <string name="myvpn_auto">Автовыбор входа</string>
+    <string name="myvpn_hint">Выберите обычный профиль, чтобы использовать доступный резерв.</string>
+    <string name="myvpn_explain">Если у страны есть профиль «Резерв», Xray проверяет оба входа. Для ручного выбора нажмите «Резерв» в списке стран. Изменение вступит в силу после переподключения.</string>
+    <string name="myvpn_disable">Выключить</string>
+    <string name="myvpn_enable">Включить</string>
+    <string name="myvpn_saved">Сохранено. Переподключите VPN.</string>
+    <string name="myvpn_no_response">Нет ответа через VPN</string>
+    <string name="myvpn_response">VPN отвечает</string>
+    <string name="myvpn_try_other">Попробуйте другой вход или другую сеть.</string>
+    <string name="myvpn_stop">Нажмите, чтобы отключить</string>
+    <string name="myvpn_start">Нажмите, чтобы подключиться</string>
+    <string name="myvpn_country">Страна выхода · %1$s</string>
+    <string name="myvpn_recheck">Запрошена смена профиля. Проверьте соединение.</string>
+    <string name="myvpn_mobile_help">Проверьте обычный профиль и «Резерв» по отдельности через Wi-Fi и мобильный интернет. Если в одной из сетей недоступны оба входа, автоматический выбор в ней не восстановит связь.</string>
+</resources>

@@ -1,0 +1,135 @@
+name: MyVPN Reserve Check
+
+on:
+  push:
+    branches: [myvpn-reserve-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/myvpn-reserve-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ORG_GRADLE_PROJECT_myvpnReserveCheck: 'true'
+    steps:
+      - name: Checkout the test branch with both pinned submodules
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check native revisions and locate the matching Xray release
+        run: |
+          set -euo pipefail
+          for dep in AndroidLibXrayLite hev-socks5-tunnel; do
+            expected=$(git ls-tree HEAD -- "$dep" | awk '$1 == "160000" {print $3}')
+            if [[ -z "$expected" || ! -e "$dep/.git" ]]; then
+              echo "::error::Missing $dep gitlink. Apply the changes to the complete MyVPN repository."
+              exit 1
+            fi
+            test "$(git -C "$dep" rev-parse HEAD)" = "$expected"
+          done
+          tag=$(git -C AndroidLibXrayLite describe --tags --exact-match HEAD) || {
+            echo "::error::No exact release tag for the pinned AndroidLibXrayLite revision."
+            exit 1
+          }
+          echo "CURRENT_TAG=$tag" >> "$GITHUB_ENV"
+          test -s V2rayNG/gradle/wrapper/gradle-wrapper.jar
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Test entry matching without Android
+        run: |
+          mkdir -p "$RUNNER_TEMP/myvpn-jvm"
+          javac --release 17 -encoding UTF-8 -d "$RUNNER_TEMP/myvpn-jvm" \
+            V2rayNG/app/src/main/java/com/v2ray/ang/core/MyVpnEntryRules.java \
+            V2rayNG/app/src/test/java/com/v2ray/ang/core/MyVpnEntryChecks.java
+          java -cp "$RUNNER_TEMP/myvpn-jvm" com.v2ray.ang.core.MyVpnEntryChecks
+
+      - name: Set up the project Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools'
+
+      - name: Install the project NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=0 --install "ndk;30.0.16248370"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+
+      - name: Build HEV from the pinned source
+        run: |
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -R libs/. V2rayNG/app/libs/
+
+      - name: Download libv2ray
+        uses: robinraju/release-downloader@v1.13
+        with:
+          repository: '2dust/AndroidLibXrayLite'
+          tag: ${{ env.CURRENT_TAG }}
+          fileName: 'libv2ray.aar'
+          out-file-path: V2rayNG/app/libs/
+
+      - name: Check native dependencies
+        run: |
+          test -s V2rayNG/app/libs/libv2ray.aar
+          chmod +x V2rayNG/gradlew
+
+      - name: Run reserve tests and Android unit tests
+        working-directory: V2rayNG
+        run: |
+          ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.core.MyVpnReserveTest
+          ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin :app:assemblePlaystoreDebug
+
+      - name: Validate the universal debug APK
+        working-directory: V2rayNG
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find app/build/outputs/apk/playstore/debug -type f -iname '*universal*.apk')
+          test "${#files[@]}" -eq 1
+          apk="${files[0]}"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/myvpn-badging.txt"
+          grep -F "package: name='ru.myvpn.app.reservecheck'" "$RUNNER_TEMP/myvpn-badging.txt"
+          grep -F "application-label:'MyVPN Test'" "$RUNNER_TEMP/myvpn-badging.txt"
+          "$tools/apksigner" verify "$apk"
+          python3 - "$apk" <<'PY'
+          from zipfile import ZipFile
+          import sys
+          with ZipFile(sys.argv[1]) as archive, ZipFile('app/libs/libv2ray.aar') as aar:
+              assert archive.testzip() is None
+              for abi in ('arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'):
+                  files = [p.rsplit('/',1)[1] for p in archive.namelist() if p.startswith('lib/' + abi + '/')]
+                  for lib in ('libhev-socks5-tunnel.so', 'libhevsockstun.so', 'libgojni.so'):
+                      if lib not in files:
+                          raise SystemExit(f'Missing {lib} for {abi}')
+                  native = {p.rsplit('/',1)[1] for p in aar.namelist()
+                            if p.startswith('jni/' + abi + '/') and p.endswith('.so')}
+                  if not native or not native.issubset(files):
+                      raise SystemExit(f'Missing Xray native libraries for {abi}')
+          PY
+          cp "$apk" MyVPN-Test.apk
+          sha256sum MyVPN-Test.apk >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Store the test APK in this run
+        uses: actions/upload-artifact@v7
+        with:
+          name: MyVPN-Test
+          path: V2rayNG/MyVPN-Test.apk
+          if-no-files-found: error
+          retention-days: 7

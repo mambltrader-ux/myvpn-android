@@ -44,7 +44,31 @@ object CoreConfigManager {
             if (configContext.isCustom) {
                 return buildV2rayCustomConfig(configContext)
             }
-            return toConfigResult(configContext, buildUnifiedConfig(configContext))
+            val plan = MyVpnReserve.plan(configContext)
+            val built = try {
+                buildUnifiedConfig(plan)
+            } catch (e: Exception) {
+                if (plan === configContext) throw e
+                LogUtil.w(AppConfig.TAG, "MyVPN VPN pair construction failed for $guid, using primary", e)
+                return toConfigResult(configContext, buildUnifiedConfig(configContext))
+            }
+            if (plan !== configContext) {
+                val observation = built.observatory as? V2rayConfig.ObservatoryObject
+                val prefix = "${AppConfig.TAG_PROXY}-${AppConfig.TAG_PROXY}-"
+                val members = built.outbounds.filter { it.tag.startsWith(prefix) }
+                val router = built.routing.balancers?.singleOrNull()
+                // If a member was rejected, fall back to the original single-profile configuration.
+                if (observation == null || members.size != 2 || router == null ||
+                    router.fallbackTag != members.first().tag || router.tag != AppConfig.TAG_BALANCER
+                ) {
+                    LogUtil.w(AppConfig.TAG, "MyVPN VPN pair incomplete for $guid, using primary")
+                    return toConfigResult(configContext, buildUnifiedConfig(configContext))
+                }
+                built.observatory = observation.copy(
+                    probeInterval = "30s", probeUrl = AppConfig.DELAY_TEST_URL, enableConcurrency = true
+                )
+            }
+            return toConfigResult(plan, built)
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to get V2ray config", e)
             return ConfigResult(

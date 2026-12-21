@@ -13,7 +13,10 @@ import com.v2ray.ang.dto.TestServiceMessage
 import com.v2ray.ang.service.CoreTestService
 import com.v2ray.ang.service.SubscriptionUpdateService
 import com.v2ray.ang.util.LogUtil
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Serializable
+import kotlin.coroutines.resume
 
 object MessageHelper {
     const val EXTRA_REQUEST_ID = "requestId"
@@ -57,6 +60,15 @@ object MessageHelper {
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to send ordered message to service", e)
             onResult(false)
+        }
+    }
+
+    /** A different app can own the system VPN. A timeout is not proof of disconnection. */
+    internal suspend fun queryOwnVpn(ctx: Context): Boolean? = withTimeoutOrNull(2500L) {
+        suspendCancellableCoroutine<Boolean> { result ->
+            sendMsg2ServiceForResult(ctx.applicationContext, AppConfig.MSG_QUERY_OWN_VPN, "") { active ->
+                if (result.isActive) result.resume(active)
+            }
         }
     }
 
