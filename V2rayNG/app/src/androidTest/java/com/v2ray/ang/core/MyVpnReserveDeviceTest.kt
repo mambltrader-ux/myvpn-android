@@ -69,15 +69,22 @@ class MyVpnReserveDeviceTest {
         // Keep the generated VLESS outbounds, REALITY parameters, routing and leastPing selection.
         // On this disconnected AVD the only destinations and the probe target are loopback.
         val isolated = JSONObject(pair.toString()).put("inbounds", JSONArray())
-        isolated.getJSONObject("observatory").put("probeUrl", "http://127.0.0.1:18080/check")
+        isolated.getJSONObject("observatory").put("probeUrl", "http://127.0.0.1:18080/check#myvpn-204")
+        val statuses = java.util.concurrent.LinkedBlockingQueue<String>()
         val core = CoreNativeManager.newCoreController(object : CoreCallbackHandler {
             override fun startup() = 0L
             override fun shutdown() = 0L
-            override fun onEmitStatus(l: Long, s: String?) = 0L
+            override fun onEmitStatus(l: Long, s: String?): Long {
+                if (l == 246L && s != null) statuses.offer(s)
+                return 0L
+            }
         })
         try {
             core.startLoop(isolated.toString(), 0)
             assertTrue("Bundled Xray could not start the pair", core.isRunning)
+            assertEquals("checking", statuses.poll(2, java.util.concurrent.TimeUnit.SECONDS))
+            // Both synthetic loopback endpoints are closed on this emulator.
+            assertEquals("down", statuses.poll(15, java.util.concurrent.TimeUnit.SECONDS))
         } finally {
             core.stopLoop()
         }
@@ -87,7 +94,7 @@ class MyVpnReserveDeviceTest {
     @Test
     fun importSelectRefreshAndStartNativeCore() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        assumeTrue(context.packageName == "ru.myvpn.app.reservecheck")
+        assumeTrue(context.packageName == "ru.myvpn.app.v246.reservecheck")
         assumeTrue(InstrumentationRegistry.getArguments().getString("myvpnAvd") == "true")
         check(MmkvManager.decodeAllServerList().isEmpty())
         assertEquals(false, runBlocking { MessageHelper.queryOwnVpn(context) })
@@ -127,6 +134,7 @@ class MyVpnReserveDeviceTest {
             val probes = pair.getJSONObject("observatory")
             assertEquals(selector, probes.getJSONArray("subjectSelector").getString(0))
             assertEquals("30s", probes.getString("probeInterval"))
+            assertTrue(probes.getString("probeUrl").endsWith("#myvpn-204"))
             val rules = routing.getJSONArray("rules")
             assertEquals(balancer.getString("tag"), rules.getJSONObject(rules.length() - 1).getString("balancerTag"))
             assertTrue((0 until rules.length()).any {

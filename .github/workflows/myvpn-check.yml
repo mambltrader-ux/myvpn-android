@@ -77,13 +77,41 @@ jobs:
           mkdir -p V2rayNG/app/libs
           cp -R libs/. V2rayNG/app/libs/
 
-      - name: Download libv2ray
+      - name: Restore the test core for these exact inputs
+        id: testcore
+        uses: actions/cache/restore@v6
+        with:
+          path: V2rayNG/app/libs/libv2ray.aar
+          key: myvpn-native-v1-${{ env.CURRENT_TAG }}-${{ hashFiles('tools/myvpn-native/**', 'AndroidLibXrayLite/go.mod', 'AndroidLibXrayLite/go.sum') }}
+
+      - name: Set up the Go toolchain from the pinned wrapper
+        if: steps.testcore.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: AndroidLibXrayLite/go.mod
+          cache: false
+
+      - name: Download matching assets from libv2ray
+        if: steps.testcore.outputs.cache-hit != 'true'
         uses: robinraju/release-downloader@v1.13
         with:
           repository: '2dust/AndroidLibXrayLite'
           tag: ${{ env.CURRENT_TAG }}
           fileName: 'libv2ray.aar'
           out-file-path: V2rayNG/app/libs/
+
+      - name: Build MyVPN-specific HTTP availability checks
+        if: steps.testcore.outputs.cache-hit != 'true'
+        run: |
+          export ANDROID_NDK_HOME="$NDK_HOME"
+          bash tools/myvpn-native/build.sh
+
+      - name: Save the verified test core
+        if: steps.testcore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: V2rayNG/app/libs/libv2ray.aar
+          key: ${{ steps.testcore.outputs.cache-primary-key }}
 
       - name: Check native dependencies
         run: |
@@ -105,8 +133,9 @@ jobs:
           apk="${files[0]}"
           tools="$ANDROID_HOME/build-tools/37.0.0"
           "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/myvpn-badging.txt"
-          grep -F "package: name='ru.myvpn.app.reservecheck'" "$RUNNER_TEMP/myvpn-badging.txt"
-          grep -F "application-label:'MyVPN Test'" "$RUNNER_TEMP/myvpn-badging.txt"
+          grep -F "package: name='ru.myvpn.app.v246.reservecheck'" "$RUNNER_TEMP/myvpn-badging.txt"
+          grep -F "application-label:'MyVPN Test 2.4.6'" "$RUNNER_TEMP/myvpn-badging.txt"
+          grep -F "versionName='2.4.6'" "$RUNNER_TEMP/myvpn-badging.txt"
           "$tools/apksigner" verify "$apk"
           python3 - "$apk" <<'PY'
           from zipfile import ZipFile
@@ -120,6 +149,8 @@ jobs:
                           raise SystemExit(f'Missing {lib} for {abi}')
                   native = {p.rsplit('/',1)[1] for p in aar.namelist()
                             if p.startswith('jni/' + abi + '/') and p.endswith('.so')}
+                  if b'#myvpn-204' not in archive.read(f'lib/{abi}/libgojni.so'):
+                      raise SystemExit(f'Incorrect core in {abi}')
                   if not native or not native.issubset(files):
                       raise SystemExit(f'Missing Xray native libraries for {abi}')
           PY
@@ -190,7 +221,7 @@ jobs:
           adb shell cmd connectivity airplane-mode enable
           adb shell svc wifi disable
           adb shell input keyevent 82
-          pkg=ru.myvpn.app.reservecheck
+          pkg=ru.myvpn.app.v246.reservecheck
           adb install -t MyVPN-Test.apk
           mapfile -t tests < <(find app/build/outputs/apk/androidTest/playstore/debug -name '*.apk' -type f)
           test "${#tests[@]}" -ge 1

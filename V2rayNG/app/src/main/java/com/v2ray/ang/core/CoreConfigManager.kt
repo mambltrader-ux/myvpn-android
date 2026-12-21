@@ -65,7 +65,9 @@ object CoreConfigManager {
                     return toConfigResult(configContext, buildUnifiedConfig(configContext))
                 }
                 built.observatory = observation.copy(
-                    probeInterval = "30s", probeUrl = AppConfig.DELAY_TEST_URL, enableConcurrency = true
+                    probeInterval = "30s",
+                    probeUrl = AppConfig.DELAY_TEST_URL + "#myvpn-204",
+                    enableConcurrency = true
                 )
             }
             return toConfigResult(plan, built)
