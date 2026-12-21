@@ -2,7 +2,7 @@
 <resources>
     <string name="myvpn_path">VPN</string>
     <string name="myvpn_auto">انتخاب خودکار ورودی</string>
-    <string name="myvpn_hint">برای استفاده از ورودی پشتیبان، نمایه عادی را انتخاب کنید.</string>
+    <string name="myvpn_hint">برای دیدن وضعیت ورودی‌ها به VPN وصل شوید.</string>
     <string name="myvpn_explain">اگر برای همان کشور نمایه پشتیبان وجود داشته باشد، Xray هر دو ورودی را بررسی می‌کند. برای استفاده از ورودی دوم، نمایه پشتیبان را انتخاب کنید. تغییر پس از اتصال دوباره اعمال می‌شود.</string>
     <string name="myvpn_disable">خاموش کردن</string>
     <string name="myvpn_enable">روشن کردن</string>
@@ -15,4 +15,22 @@
     <string name="myvpn_country">کشور خروجی · %1$s</string>
     <string name="myvpn_recheck">درخواست تغییر ارسال شد. اتصال را بررسی کنید.</string>
     <string name="myvpn_mobile_help">نمایه معمولی و پشتیبان را جداگانه با وای‌فای و داده تلفن همراه آزمایش کنید. اگر در یک شبکه هر دو ورودی از دسترس خارج باشند، انتخاب خودکار نمی‌تواند اتصال را در آن شبکه برقرار کند.</string>
+    <string name="myvpn_main">هر دو ورودی پاسخ دادند. ورودی اصلی برای اتصال‌های جدید اولویت دارد.</string>
+    <string name="myvpn_second">هر دو ورودی پاسخ دادند. ورودی پشتیبان برای اتصال‌های جدید اولویت دارد.</string>
+    <string name="myvpn_only_main">فقط ورودی اصلی پاسخ داد.</string>
+    <string name="myvpn_only_second">فقط پشتیبان پاسخ داد. اتصال‌های جدید از آن می‌گذرند.</string>
+    <string name="myvpn_probing">در حال بررسی هر دو ورودی…</string>
+    <string name="myvpn_neither">هیچ ورودی در بررسی موفق نبود.</string>
+    <string name="myvpn_manual">پشتیبان دستی انتخاب شده است. تعویض خودکار خاموش است.</string>
+    <string name="myvpn_single">یک ورودی بدون پشتیبان خودکار.</string>
+    <string name="myvpn_pulse">نبض VPN</string>
+    <string name="myvpn_empty">در انتظار اولین بررسی</string>
+    <string name="myvpn_answers">موفق %1$d از %2$d</string>
+    <string name="myvpn_best">بهترین %1$d م‌ث</string>
+    <string name="myvpn_via">از طریق VPN</string>
+    <string name="myvpn_no_proxy">بدون پروکسی</string>
+    <string name="myvpn_timeout">بی‌پاسخ</string>
+    <string name="myvpn_http">HTTP %1$d</string>
+    <string name="myvpn_progress">%1$d / %2$d</string>
+    <string name="myvpn_tcp">TCP · %1$d میلی‌ثانیه</string>
 </resources>

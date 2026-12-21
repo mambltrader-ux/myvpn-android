@@ -54,6 +54,8 @@ import com.v2ray.ang.R
 import com.v2ray.ang.core.LauncherManager
 import com.v2ray.ang.core.MyVpnEntryRules
 import com.v2ray.ang.core.MyVpnReserve
+import com.v2ray.ang.core.MyVpnRoute
+import com.v2ray.ang.core.MyVpnPulse
 import com.v2ray.ang.dto.entities.ProfileEntry
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
@@ -92,10 +94,8 @@ private val I_USER = listOf(circle(12f, 8f, 4f), "M4 21a8 8 0 0 1 16 0")
 private val I_BACK = listOf("M15 18l-6-6 6-6")
 private val I_SEARCH = listOf(circle(11f, 11f, 7f), "M20 20l-3.5-3.5")
 private val I_BOLT = listOf("M13 2L4 14h7l-1 8 9-12h-7z")
-private val I_PHONE = listOf("M9 2h6a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", "M11 18h2")
 private val I_CHECK = listOf("M5 12l5 5L20 7")
 private val I_X = listOf("M6 6l12 12M18 6L6 18")
-private val I_WARN = I_SHIELD + "M12 8v4M12 16h.01"
 private val I_CHEVRON = listOf("M9 6l6 6-6 6")
 private val I_HELP = listOf(circle(12f, 12f, 9f), "M9.5 9.2a2.6 2.6 0 1 1 3.6 2.4c-.7.3-1.1.9-1.1 1.6v.5", "M12 16.8h.01")
     private val I_GEAR = listOf(circle(12f, 12f, 3f), "M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1")
@@ -682,7 +682,13 @@ class HomeActivity : AppCompatActivity() {
     private lateinit var netTag: TextView
     private lateinit var netText: TextView
     private lateinit var hop1: TextView
-    private lateinit var hop2: TextView
+    private lateinit var pulseBar: LinearLayout
+    private lateinit var pulseInfo: TextView
+    private lateinit var pulseBest: TextView
+    private val pulse = MyVpnPulse()
+    private var activeRoute: MyVpnRoute? = null
+    private var accessCheck: Job? = null
+    private var visibleGuid: String? = null
     private lateinit var exitCode: TextView
     private lateinit var exitName: TextView
     private lateinit var totalTv: TextView
@@ -757,6 +763,7 @@ class HomeActivity : AppCompatActivity() {
         super.onResume()
         reloadServers()
         checkDaemon()
+        if (pages[2].visibility == View.VISIBLE) runChecks()
         ui.post(tick)
         renderAcct()
         refreshAcct(false)
@@ -769,6 +776,7 @@ class HomeActivity : AppCompatActivity() {
         daemonCheck?.cancel()
         legacyCheck?.cancel()
         onlineCheck?.cancel()
+        accessCheck?.cancel()
         super.onPause()
     }
 
@@ -1022,64 +1030,128 @@ class HomeActivity : AppCompatActivity() {
 
     // ---------- сеть ----------
     private fun buildNetwork(): View {
-        val c = vcol(14)
-        c.addView(header("Сеть"))
-        netTitle = text(getString(R.string.myvpn_path), 15f, TXT, 1)
-        netTag = text("", 12f, BG, 1).apply { setPadding(dp(10), dp(4), dp(10), dp(4)) }
-        netText = text("", 13f, Color.parseColor("#E6D3A3")).apply { setLineSpacing(0f, 1.35f) }
-        netCard = vcol(10).apply {
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-            addView(hrow(10).apply { addView(icon(I_WARN, AMBER, 22)); addView(netTitle, lp(0, -2, 0, 1f)); addView(netTag) })
+        val c = vcol(12)
+        c.addView(header("Сеть", squareBtn(I_GEAR) { jamDialog() }.apply {
+            contentDescription = getString(R.string.myvpn_auto)
+        }))
+        netTitle = text(getString(R.string.myvpn_path), 15f, TXT, 2)
+        netTag = text("", 12f, BG, 1).apply {
+            maxWidth = dp(170)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+        }
+        netText = text("", 13f, SOFT).apply { setLineSpacing(0f, 1.2f) }
+        netCard = vcol(9).apply {
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            addView(hrow(9).apply {
+                addView(icon(I_SHIELD, ACC, 21))
+                addView(netTitle, lp(0, -2, 0, 1f))
+                addView(netTag)
+            })
             addView(netText)
         }
         c.addView(netCard)
 
-        hop1 = text("—", 11f, ACC); hop2 = text("—", 11f, ACC)
-        exitCode = codeBox("NL", 44, ACC_BG, ACC)
-        exitName = text("Выход", 11f, SOFT).apply { gravity = Gravity.CENTER }
-        totalTv = text("—", 12f, TXT, 1)
-        fun node(v: View, cap: TextView) = vcol(6).apply {
-            gravity = Gravity.CENTER_HORIZONTAL; addView(v); addView(cap)
-            layoutParams = LinearLayout.LayoutParams(dp(64), -2)
+        exitCode = codeBox("—", 38, ACC_BG, ACC)
+        exitName = text("—", 13f, TXT, 1)
+        hop1 = text("", 11f, MUTED)
+        totalTv = text("—", 18f, ACC, 2)
+        pulseBar = hrow(5).apply {
+            repeat(MyVpnPulse.LIMIT) {
+                addView(View(context).apply { background = box(LINE, 4) }, lp(0, dp(7), 0, 1f))
+            }
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        fun link(t: TextView) = vcol(2).apply {
-            gravity = Gravity.CENTER_HORIZONTAL; addView(t)
-            addView(View(context).apply { setBackgroundColor(ACC) }, lp(-1, dp(2)))
-        }
-        c.addView(vcol(12).apply {
-            background = box(CARD, 18, 1, LINE); setPadding(dp(16), dp(16), dp(16), dp(16))
-            addView(text("Маршрут соединения", 13f, MUTED))
-            addView(hrow().apply {
-                addView(node(FrameLayout(context).apply {
-                    background = box(Color.parseColor("#16283A"), 14); layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
-                    addView(IconView(context, I_PHONE, TXT), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
-                }, text("Телефон", 11f, SOFT).apply { gravity = Gravity.CENTER }))
-                addView(link(hop1), lp(0, -2, 0, 1f))
-                addView(node(text("🪐", 22f).apply {
-                    gravity = Gravity.CENTER; background = box(Color.parseColor("#231C3D"), 14)
-                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
-                }, text("Станция\nЮпитер", 11f, Color.parseColor("#CBB9FF")).apply { gravity = Gravity.CENTER }))
-                addView(link(hop2), lp(0, -2, 0, 1f))
-                addView(node(exitCode, exitName))
+        pulseInfo = text("", 12f, SOFT)
+        pulseBest = text("", 12f, ACC, 1)
+        c.addView(vcol(11).apply {
+            background = box(CARD, 18, 1, LINE)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            addView(hrow(8).apply {
+                addView(icon(I_PULSE, ACC, 20))
+                addView(text(getString(R.string.myvpn_pulse), 15f, TXT, 2), lp(0, -2, 0, 1f))
+                addView(totalTv)
+            })
+            addView(pulseBar)
+            addView(hrow(6).apply {
+                addView(pulseInfo, lp(0, -2, 0, 1f))
+                addView(pulseBest)
             })
             addView(View(context).apply { setBackgroundColor(LINE) }, lp(-1, dp(1)))
-            addView(hrow().apply {
-                addView(text("Итого до интернета", 12f, MUTED), lp(0, -2, 0, 1f)); addView(totalTv)
+            addView(hrow(10).apply {
+                addView(exitCode)
+                addView(exitName, lp(0, -2, 0, 1f))
+                addView(hop1)
             })
         })
-
+        renderPulse()
         checksAge = text("", 11f, MUTED)
         checksBox = vcol()
         c.addView(vcol(4).apply {
-            background = box(CARD, 18, 1, LINE); setPadding(dp(16), dp(16), dp(16), dp(10))
-            addView(hrow().apply { addView(text("Проверка доступа", 13f, MUTED), lp(0, -2, 0, 1f)); addView(checksAge) })
+            background = box(CARD, 18, 1, LINE)
+            setPadding(dp(16), dp(14), dp(16), dp(9))
+            addView(hrow().apply {
+                addView(text("Проверка доступа", 13f, MUTED), lp(0, -2, 0, 1f))
+                addView(checksAge)
+            })
             addView(checksBox)
         })
         c.addView(text("Проверить снова", 15f, BG, 2).apply {
-            gravity = Gravity.CENTER; background = box(ACC, 16)
-            setOnClickListener { runChecks() }
+            gravity = Gravity.CENTER
+            background = box(ACC, 16)
+            setOnClickListener {
+                if (running) refreshOnline()
+                runChecks()
+            }
         }, lp(-1, dp(50)))
         return page(c)
+    }
+
+    private fun renderPulse() {
+        val samples = pulse.samples
+        pulseInfo.text = if (samples.isEmpty()) getString(R.string.myvpn_empty)
+            else getString(R.string.myvpn_answers, pulse.replies, samples.size)
+        pulseBest.text = pulse.best?.let { getString(R.string.myvpn_best, it) }.orEmpty()
+        for (i in 0 until MyVpnPulse.LIMIT) {
+            val value = samples.getOrNull(i)
+            val bar = pulseBar.getChildAt(i)
+            val color = when {
+                value == null -> LINE
+                value < 0 -> CORAL
+                value >= 500 -> AMBER
+                else -> ACC
+            }
+            bar.background = box(color, 4)
+            bar.animate().cancel()
+            bar.alpha = if (i == samples.lastIndex) 0.3f else 1f
+            if (i == samples.lastIndex) bar.animate().alpha(1f).setDuration(320).start()
+        }
+    }
+
+    private fun renderRoute(color: Int) {
+        val route = if (running) activeRoute else null
+        val alert = route == MyVpnRoute.DOWN || noNet
+        val message = when (route) {
+            MyVpnRoute.MAIN -> R.string.myvpn_main
+            MyVpnRoute.RESERVE -> R.string.myvpn_second
+            MyVpnRoute.ONLY_MAIN -> R.string.myvpn_only_main
+            MyVpnRoute.ONLY_RESERVE -> R.string.myvpn_only_second
+            MyVpnRoute.CHECKING -> R.string.myvpn_probing
+            MyVpnRoute.DOWN -> R.string.myvpn_neither
+            MyVpnRoute.MANUAL -> R.string.myvpn_manual
+            MyVpnRoute.SINGLE -> R.string.myvpn_single
+            null -> if (starting || running) R.string.connection_test_testing else R.string.myvpn_hint
+        }
+        val accent = when {
+            alert -> CORAL
+            route == MyVpnRoute.ONLY_MAIN || route == MyVpnRoute.ONLY_RESERVE -> AMBER
+            running -> ACC
+            else -> LINE
+        }
+        netCard.background = box(CARD, 18, 1, accent)
+        netTag.text = pill.text
+        netTag.background = box(if (running) color else LINE, 999)
+        netTag.setTextColor(if (running) BG else SOFT)
+        netText.text = getString(message) + if (noNet) " " + getString(R.string.myvpn_try_other) else ""
     }
 
     private val CHECKS = listOf(
@@ -1092,35 +1164,55 @@ class HomeActivity : AppCompatActivity() {
     )
 
     private fun runChecks() {
-        checksAge.text = "проверяю…"
+        if (accessCheck?.isActive == true) return
+        val connected = running
+        checksAge.text = getString(R.string.connection_test_testing)
         checksBox.removeAllViews()
         val rows = CHECKS.map { (name, _, direct) ->
             val st = FrameLayout(this).apply {
-                background = box(ACC_BG, 999); layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+                background = box(LINE, 999)
+                layoutParams = LinearLayout.LayoutParams(dp(21), dp(21))
             }
             val ms = text("…", 12f, MUTED).apply { gravity = Gravity.END; minWidth = dp(48) }
-            checksBox.addView(hrow(10).apply {
+            val tunneled = connected && !direct
+            checksBox.addView(hrow(8).apply {
                 setPadding(0, dp(7), 0, dp(7))
-                addView(st); addView(text(name, 14f), lp(0, -2, 0, 1f))
-                addView(text(if (direct) "напрямую" else if (running) "через VPN" else "без VPN", 11f, if (direct) Color.parseColor("#CBB9FF") else SOFT).apply {
-                    background = box(if (direct) Color.parseColor("#231C3D") else Color.parseColor("#16283A"), 999)
-                    setPadding(dp(8), dp(3), dp(8), dp(3))
+                addView(st)
+                addView(text(name, 14f), lp(0, -2, 0, 1f))
+                // NO_PROXY avoids the local SOCKS proxy. Android routing may still include a VPN.
+                val label = getString(if (tunneled) R.string.myvpn_via else R.string.myvpn_no_proxy)
+                addView(text(label, 11f, if (tunneled) SOFT else Color.parseColor("#CBB9FF")).apply {
+                    background = box(if (tunneled) Color.parseColor("#16283A") else Color.parseColor("#231C3D"), 999)
+                    setPadding(dp(7), dp(3), dp(7), dp(3))
                 })
                 addView(ms)
             })
             st to ms
         }
-        val connected = running
-        CHECKS.forEachIndexed { i, (_, url, direct) ->
-            pool.execute {
-                val t = httpMs(url, connected && !direct)
-                ui.post {
+        accessCheck = lifecycleScope.launch {
+            var completed = 0
+            var successes = 0
+            CHECKS.forEachIndexed { i, (_, url, direct) ->
+                launch {
+                    val response = withContext(Dispatchers.IO) { checkUrl(url, connected && !direct) }
                     val (st, ms) = rows[i]
-                    st.removeAllViews()
-                    st.background = box(if (t >= 0) ACC_BG else Color.parseColor("#3A1E1E"), 999)
-                    st.addView(IconView(this, if (t >= 0) I_CHECK else I_X, if (t >= 0) ACC else CORAL, 3f), FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER))
-                    ms.text = if (t >= 0) "$t мс" else "нет"
-                    checksAge.text = "только что"
+                    val ok = response.latency >= 0
+                    val refused = !ok && response.status != null
+                    val color = if (ok) ACC else if (refused) AMBER else CORAL
+                    st.background = box(if (ok) ACC_BG else if (refused) Color.parseColor("#342813") else Color.parseColor("#3A1E1E"), 999)
+                    st.addView(IconView(this@HomeActivity, if (ok) I_CHECK else I_X, color, 3f),
+                        FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER))
+                    ms.setTextColor(if (ok) SOFT else color)
+                    ms.text = when {
+                        ok -> getString(R.string.server_test_delay_value, response.latency)
+                        refused -> getString(R.string.myvpn_http, response.status)
+                        else -> getString(R.string.myvpn_timeout)
+                    }
+                    if (ok) successes++
+                    completed++
+                    checksAge.text = if (completed == CHECKS.size) {
+                        getString(R.string.myvpn_answers, successes, CHECKS.size)
+                    } else getString(R.string.myvpn_progress, completed, CHECKS.size)
                 }
             }
         }
@@ -1158,7 +1250,7 @@ class HomeActivity : AppCompatActivity() {
         c.addView(item(I_SHIELD, getString(R.string.myvpn_auto), getString(R.string.myvpn_hint), AMBER) { jamDialog() })
         c.addView(item(I_GEAR, "Расширенные настройки", "Для опытных пользователей", SOFT) { openEngine() })
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Throwable) { "" }
-        c.addView(text("Версия $ver · сборка ${BUILD_NO % 100000}", 12f, MUTED).apply { gravity = Gravity.CENTER }, lp(top = 10))
+        c.addView(text(if (isReserveCheck) getString(applicationInfo.labelRes) else "Версия $ver · сборка ${BUILD_NO % 100000}", 12f, MUTED).apply { gravity = Gravity.CENTER }, lp(top = 10))
         return page(c)
     }
 
@@ -1191,7 +1283,7 @@ class HomeActivity : AppCompatActivity() {
             ic.color = col; ic.invalidate(); tv.setTextColor(col)
         }
         if (i == 1) { reloadServers(); pingServers() }
-        if (i == 2) runChecks()
+        if (i == 2) runChecks() else accessCheck?.cancel()
     }
 
     // ---------- логика ----------
@@ -1868,12 +1960,15 @@ class HomeActivity : AppCompatActivity() {
     private fun checkDaemon() {
         if (daemonCheck?.isActive == true) return
         daemonCheck = lifecycleScope.launch {
-            val up = MessageHelper.queryOwnVpn(applicationContext) ?: return@launch
+            val snapshot = MessageHelper.queryVpnSnapshot(applicationContext) ?: return@launch
+            val up = snapshot.active
+            activeRoute = snapshot.route
             if (up == running) {
                 if (up && latency < 0 && failCount == 0) refreshOnline()
                 return@launch
             }
             running = up
+            accessCheck?.cancel()
             starting = false
             power.busy = false
             if (up) {
@@ -1888,6 +1983,7 @@ class HomeActivity : AppCompatActivity() {
                 downSpark.clear()
                 upSpark.clear()
             }
+            if (pages[2].visibility == View.VISIBLE) runChecks()
         }
     }
 
@@ -1953,6 +2049,7 @@ class HomeActivity : AppCompatActivity() {
         invalidateChecks()
         prefs.edit().putBoolean("jam_on", false).remove("jam_prev").apply()
         Engine.select(s.guid)
+        visibleGuid = s.guid
         if (running) Engine.restart(this)
         renderList(); updateServerCard(); show(0)
     }
@@ -1966,6 +2063,12 @@ class HomeActivity : AppCompatActivity() {
     private fun reloadServers(refreshed: List<Srv> = Engine.servers()) {
         val old = servers.associateBy { it.guid }
         servers = refreshed.onEach { s -> old[s.guid]?.let { s.ping = it.ping } }
+        val selected = current()?.guid
+        if (visibleGuid != selected) {
+            visibleGuid = selected
+            invalidateChecks()
+            if (pages[2].visibility == View.VISIBLE) runChecks()
+        }
         renderList(); updateServerCard()
     }
 
@@ -1994,7 +2097,7 @@ class HomeActivity : AppCompatActivity() {
         srvBars.level = when { p < 0 -> 0; p < 80 -> 4; p < 150 -> 3; p < 300 -> 2; else -> 1 }
         srvBars.color = when { p < 0 -> MUTED; p < 150 -> ACC; p < 300 -> AMBER; else -> CORAL }
         srvPing.setTextColor(srvBars.color)
-        if (::exitCode.isInitialized) { exitCode.text = s.code; exitName.text = "Выход\n${s.city.ifEmpty { s.name }}" }
+        if (::exitCode.isInitialized) { exitCode.text = s.code; exitName.text = listOf(s.name, s.city).filter { it.isNotBlank() }.distinct().joinToString(" · ") }
         val best = servers.filter { it.ping >= 0 }.minByOrNull { it.ping }
         if (::autoSub.isInitialized) autoSub.text = if (best != null) "Сейчас: ${best.name}, ${best.ping} мс" else "Подбирается по пингу"
     }
@@ -2017,7 +2120,9 @@ class HomeActivity : AppCompatActivity() {
         } catch (e: Throwable) { -1 }
     }
 
-    private fun httpMs(url: String, tunneled: Boolean): Long {
+    private data class HttpCheck(val latency: Long, val status: Int? = null)
+
+    private fun checkUrl(url: String, tunneled: Boolean): HttpCheck {
         val t = SystemClock.elapsedRealtime()
         return try {
             val proxy = if (tunneled) Engine.proxy() else java.net.Proxy.NO_PROXY
@@ -2027,14 +2132,16 @@ class HomeActivity : AppCompatActivity() {
                 connection.readTimeout = 4000
                 connection.instanceFollowRedirects = false
                 connection.useCaches = false
-                if (MyVpnEntryRules.checkSucceeded(connection.responseCode, url.endsWith("/generate_204"))) {
-                    SystemClock.elapsedRealtime() - t
-                } else -1L
+                val code = connection.responseCode
+                val ok = MyVpnEntryRules.checkSucceeded(code, url.endsWith("/generate_204"))
+                HttpCheck(if (ok) SystemClock.elapsedRealtime() - t else -1L, code.takeIf { it > 0 })
             } finally {
                 connection.disconnect()
             }
         } catch (_: java.io.IOException) {
-            -1L
+            HttpCheck(-1L)
+        } catch (_: SecurityException) {
+            HttpCheck(-1L)
         }
     }
 
@@ -2076,12 +2183,7 @@ class HomeActivity : AppCompatActivity() {
                 downSpark.push(d.toFloat()); upSpark.push(u.toFloat())
             } else if (!running) { downTv.text = "—"; upTv.text = "—" }
             lastRx = rx; lastTx = tx
-            // антиглушилка
-            netCard.background = box(Color.parseColor(if (running) "#1E1A0E" else "#0F1D29"), 18, 1, Color.parseColor(if (running) "#6B5416" else "#1E3242"))
-            netTag.text = pill.text
-            netTag.background = box(if (running) pc else LINE, 999)
-            netTag.setTextColor(if (running) Color.parseColor("#1E1A0E") else SOFT)
-            netText.text = getString(if (noNet) R.string.myvpn_try_other else R.string.myvpn_hint)
+            renderRoute(pc)
             tickN++
             if (running && legacyCheck?.isActive != true && tickN % 60 == 30) {
                 legacyCheck = lifecycleScope.launch {
@@ -2103,12 +2205,17 @@ class HomeActivity : AppCompatActivity() {
         legacyCheck?.cancel()
         onlineCheck?.cancel()
         healing?.cancel()
+        accessCheck?.cancel()
+        activeRoute = null
+        pulse.clear()
+        renderPulse()
+        checksBox.removeAllViews()
+        checksAge.text = ""
         failCount = 0
         latency = -1
         noNet = false
         ipTv.text = ""
-        hop1.text = "—"
-        hop2.text = "—"
+        hop1.text = ""
         totalTv.text = "—"
     }
 
@@ -2118,8 +2225,8 @@ class HomeActivity : AppCompatActivity() {
         onlineCheck = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 if (MmkvManager.getSelectServer() != selected.guid) return@withContext null
-                val latency = httpMs(AppConfig.DELAY_TEST_URL, true).takeIf { it >= 0 }
-                    ?: httpMs("https://cp.cloudflare.com/generate_204", true)
+                val latency = checkUrl(AppConfig.DELAY_TEST_URL, true).latency.takeIf { it >= 0 }
+                    ?: checkUrl("https://cp.cloudflare.com/generate_204", true).latency
                 // The selected profile stays constant while Xray may send a request through either entry.
                 val entry = MmkvManager.decodeServerConfig(selected.guid)?.let { ProfileEntry(selected.guid, it) }
                 val paired = entry != null && MyVpnReserve.enabled(applicationContext) &&
@@ -2128,8 +2235,10 @@ class HomeActivity : AppCompatActivity() {
                 val country = if (latency < 0) "" else countryThroughTunnel()
                 if (MmkvManager.getSelectServer() == selected.guid) Triple(latency, entryMs, country) else null
             } ?: return@launch
-            if (!running || isFinishing || isDestroyed) return@launch
+            if (!running || isFinishing || isDestroyed || visibleGuid != selected.guid) return@launch
             val (lat, first, ip) = result
+            pulse.record(lat)
+            renderPulse()
             latency = lat
             failCount = if (lat < 0) (failCount + 1).coerceAtMost(2) else 0
             val wasDown = noNet
@@ -2140,8 +2249,9 @@ class HomeActivity : AppCompatActivity() {
                 getString(R.string.myvpn_country, Country.detect(code)[1])
             } else ""
             // A successful TCP handshake is not a measurement of the international hop.
-            hop1.text = if (first >= 0) getString(R.string.server_test_delay_value, first) else "—"
-            hop2.text = "—"
+            hop1.text = if (first >= 0 && activeRoute in listOf(MyVpnRoute.SINGLE, MyVpnRoute.MANUAL)) {
+                getString(R.string.myvpn_tcp, first)
+            } else ""
             totalTv.text = if (lat >= 0) getString(R.string.server_test_delay_value, lat) else "—"
             updateServerCard()
         }

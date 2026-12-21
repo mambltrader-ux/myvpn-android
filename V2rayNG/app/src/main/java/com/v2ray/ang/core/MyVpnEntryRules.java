@@ -59,10 +59,22 @@ public final class MyVpnEntryRules {
         return name.endsWith(XHTTP) || name.endsWith(WL);
     }
 
+    private static int flagLength(String name) {
+        if (name.length() < 4) return 0;
+        int first = name.codePointAt(0);
+        int second = name.codePointAt(2);
+        return first >= 0x1F1E6 && first <= 0x1F1FF &&
+                second >= 0x1F1E6 && second <= 0x1F1FF ? 4 : 0;
+    }
+
+    /** For selection only. Pair construction still requires an exact title and transport match. */
     public static boolean sameCountry(String a, String b) {
-        String x = label(a).split(" · ", 2)[0];
-        String y = label(b).split(" · ", 2)[0];
-        return !x.isEmpty() && x.equals(y);
+        String x = label(a).split(" · ", 2)[0].trim();
+        String y = label(b).split(" · ", 2)[0].trim();
+        int xf = flagLength(x), yf = flagLength(y);
+        if (xf != 0 && yf != 0 && !x.regionMatches(0, y, 0, xf)) return false;
+        String country = x.substring(xf).trim();
+        return !country.isEmpty() && country.equalsIgnoreCase(y.substring(yf).trim());
     }
 
     public static boolean isVariant(String baseTitle, String candidate, String variant) {
@@ -72,7 +84,9 @@ public final class MyVpnEntryRules {
     }
 
     public static boolean sameVariant(String a, String b) {
-        return !label(a).isEmpty() && label(a).equals(label(b));
+        String[] x = label(a).split(" · ", 2);
+        String[] y = label(b).split(" · ", 2);
+        return sameCountry(a, b) && x.length == y.length && (x.length == 1 || x[1].equals(y[1]));
     }
 
     public static final class Node {

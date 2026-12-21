@@ -2,7 +2,7 @@
 <resources>
     <string name="myvpn_path">VPN</string>
     <string name="myvpn_auto">گزینش خودکار ورودی</string>
-    <string name="myvpn_hint">سی استفاده ز ورودی پشتیبان، نمایه عادی نِه انتخاب کُن.</string>
+    <string name="myvpn_hint">سی دیدن وضع ورودی‌یا به VPN وصل بو.</string>
     <string name="myvpn_explain">اگه سی همو کشور نمایه پشتیبان هَس، Xray هر دوتا ورودی نِه بررسی اِکُنه. سی استفاده ز ورودی دوم، نمایه پشتیبان نِه انتخاب کُن. تغییر بعد ز وصل دوباره اعمال اِبو.</string>
     <string name="myvpn_disable">خاموش کُن</string>
     <string name="myvpn_enable">روشن کُن</string>
@@ -15,4 +15,22 @@
     <string name="myvpn_country">کشور خروجی · %1$s</string>
     <string name="myvpn_recheck">درخواست تغییر فرستاده وابید. اتصال نِه بررسی کُن.</string>
     <string name="myvpn_mobile_help">نمایه عادی و پشتیبان نِه جدا جدا وا وای‌فای و اینترنت گوشی آزمایش کُن. اگه هر دوتا ورودی و یه شبکه در دسترس نَبو، گزینش خودکار نیتونه اتصال نِه و او شبکه برگردونه.</string>
+    <string name="myvpn_main">هر دوتا ورودی جواب دا. سی اتصال نو ورودی اصلی انتخاب وابید.</string>
+    <string name="myvpn_second">هر دوتا ورودی جواب دا. سی اتصال نو ورودی پشتیبان انتخاب وابید.</string>
+    <string name="myvpn_only_main">فقط ورودی اصلی جواب دا.</string>
+    <string name="myvpn_only_second">فقط پشتیبان جواب دا. اتصال نو ز پشتیبان رد اِبو.</string>
+    <string name="myvpn_probing">هر دوتا ورودی بررسی اِبو…</string>
+    <string name="myvpn_neither">هیچ ورودی تو بررسی موفق نَبی.</string>
+    <string name="myvpn_manual">پشتیبان دستی انتخاب وابید. عوض کردن خودکار خاموشه.</string>
+    <string name="myvpn_single">ی ورودی هَس. پشتیبان خودکار نِی.</string>
+    <string name="myvpn_pulse">نبض VPN</string>
+    <string name="myvpn_empty">منتظر بررسی اول</string>
+    <string name="myvpn_answers">موفق %1$d ز %2$d</string>
+    <string name="myvpn_best">بهترین %1$d م‌ث</string>
+    <string name="myvpn_via">ز راه VPN</string>
+    <string name="myvpn_no_proxy">بی پروکسی</string>
+    <string name="myvpn_timeout">بی جواب</string>
+    <string name="myvpn_http">HTTP %1$d</string>
+    <string name="myvpn_progress">%1$d / %2$d</string>
+    <string name="myvpn_tcp">TCP · %1$d میلی‌سانیه</string>
 </resources>

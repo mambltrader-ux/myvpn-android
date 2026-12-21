@@ -2,7 +2,7 @@
 <resources>
     <string name="myvpn_path">VPN</string>
     <string name="myvpn_auto">Escolha automática da entrada</string>
-    <string name="myvpn_hint">Escolha o perfil normal para usar a entrada reserva, se disponível.</string>
+    <string name="myvpn_hint">Conecte a VPN para ver as entradas.</string>
     <string name="myvpn_explain">Quando há uma reserva no mesmo país, o Xray verifica as duas entradas. Selecione a reserva manualmente para usar apenas essa entrada. A alteração será aplicada ao reconectar.</string>
     <string name="myvpn_disable">Desativar</string>
     <string name="myvpn_enable">Ativar</string>
@@ -15,4 +15,22 @@
     <string name="myvpn_country">País de saída · %1$s</string>
     <string name="myvpn_recheck">Troca solicitada. Verifique a conexão.</string>
     <string name="myvpn_mobile_help">Teste cada perfil, normal e reserva, no Wi-Fi e nos dados móveis. Se as duas entradas estiverem indisponíveis em uma rede, a seleção automática não conseguirá restabelecer a conexão nessa rede.</string>
+    <string name="myvpn_main">As duas entradas responderam. Novas conexões preferem a principal.</string>
+    <string name="myvpn_second">As duas entradas responderam. Novas conexões preferem a reserva.</string>
+    <string name="myvpn_only_main">Só a entrada principal respondeu.</string>
+    <string name="myvpn_only_second">Só a reserva respondeu. Novas conexões usam essa entrada.</string>
+    <string name="myvpn_probing">Verificando as duas entradas…</string>
+    <string name="myvpn_neither">Nenhuma entrada passou no teste.</string>
+    <string name="myvpn_manual">Reserva escolhida manualmente. Troca automática desativada.</string>
+    <string name="myvpn_single">Uma entrada sem reserva automática.</string>
+    <string name="myvpn_pulse">Pulso da VPN</string>
+    <string name="myvpn_empty">Aguardando o primeiro teste</string>
+    <string name="myvpn_answers">Sucesso em %1$d de %2$d</string>
+    <string name="myvpn_best">Melhor %1$d ms</string>
+    <string name="myvpn_via">Via VPN</string>
+    <string name="myvpn_no_proxy">Sem proxy</string>
+    <string name="myvpn_timeout">Sem resposta</string>
+    <string name="myvpn_http">HTTP %1$d</string>
+    <string name="myvpn_progress">%1$d / %2$d</string>
+    <string name="myvpn_tcp">TCP · %1$d ms</string>
 </resources>

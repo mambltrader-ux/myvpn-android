@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.core.MyVpnRoute
 import com.v2ray.ang.dto.SubscriptionUpdateMessage
 import com.v2ray.ang.dto.TestServiceMessage
 import com.v2ray.ang.service.CoreTestService
@@ -41,10 +42,17 @@ object MessageHelper {
         what: Int,
         content: Serializable,
         onResult: (handled: Boolean) -> Unit,
+    ) = requestResult(ctx, what, content) { handled, _ -> onResult(handled) }
+
+    private fun requestResult(
+        ctx: Context,
+        what: Int,
+        content: Serializable,
+        onResult: (Boolean, String?) -> Unit,
     ) {
         val resultReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                onResult(resultCode == Activity.RESULT_OK)
+                onResult(resultCode == Activity.RESULT_OK, resultData)
             }
         }
         try {
@@ -59,15 +67,20 @@ object MessageHelper {
             )
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to send ordered message to service", e)
-            onResult(false)
+            onResult(false, null)
         }
     }
 
+    internal data class VpnSnapshot(val active: Boolean, val route: MyVpnRoute?)
+
     /** A different app can own the system VPN. A timeout is not proof of disconnection. */
-    internal suspend fun queryOwnVpn(ctx: Context): Boolean? = withTimeoutOrNull(2500L) {
-        suspendCancellableCoroutine<Boolean> { result ->
-            sendMsg2ServiceForResult(ctx.applicationContext, AppConfig.MSG_QUERY_OWN_VPN, "") { active ->
-                if (result.isActive) result.resume(active)
+    internal suspend fun queryOwnVpn(ctx: Context): Boolean? = queryVpnSnapshot(ctx)?.active
+
+    internal suspend fun queryVpnSnapshot(ctx: Context): VpnSnapshot? = withTimeoutOrNull(2500L) {
+        suspendCancellableCoroutine<VpnSnapshot> { result ->
+            requestResult(ctx.applicationContext, AppConfig.MSG_QUERY_OWN_VPN, "") { active, data ->
+                val route = if (active) MyVpnRoute.parse(data) else null
+                if (result.isActive) result.resume(VpnSnapshot(active, route))
             }
         }
     }

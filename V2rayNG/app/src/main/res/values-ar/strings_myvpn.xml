@@ -2,7 +2,7 @@
 <resources>
     <string name="myvpn_path">VPN</string>
     <string name="myvpn_auto">اختيار المدخل تلقائيًا</string>
-    <string name="myvpn_hint">اختر الملف العادي لاستخدام المدخل الاحتياطي إن توفر.</string>
+    <string name="myvpn_hint">اتصل بشبكة VPN لرؤية حالة المداخل.</string>
     <string name="myvpn_explain">عند توفر ملف احتياطي للبلد نفسه، يفحص Xray المدخلين. اختر الملف الاحتياطي يدويًا لاستخدامه وحده. يسري التغيير عند إعادة الاتصال.</string>
     <string name="myvpn_disable">إيقاف</string>
     <string name="myvpn_enable">تشغيل</string>
@@ -15,4 +15,22 @@
     <string name="myvpn_country">بلد الخروج · %1$s</string>
     <string name="myvpn_recheck">طُلب التبديل. تحقّق من الاتصال.</string>
     <string name="myvpn_mobile_help">اختبر الملف العادي والاحتياطي كلًا على حدة عبر واي فاي وبيانات الهاتف. إذا تعذر الوصول إلى كلا المدخلين على شبكة ما، فلن يستعيد الاختيار التلقائي الاتصال عبرها.</string>
+    <string name="myvpn_main">استجاب المدخلان. المدخل الرئيسي مفضل للاتصالات الجديدة.</string>
+    <string name="myvpn_second">استجاب المدخلان. المدخل الاحتياطي مفضل للاتصالات الجديدة.</string>
+    <string name="myvpn_only_main">استجاب المدخل الرئيسي فقط.</string>
+    <string name="myvpn_only_second">استجاب الاحتياطي فقط. ستستخدمه الاتصالات الجديدة.</string>
+    <string name="myvpn_probing">جارٍ فحص المدخلين…</string>
+    <string name="myvpn_neither">لم يجتز أي مدخل الفحص.</string>
+    <string name="myvpn_manual">تم اختيار الاحتياطي يدويًا. التبديل التلقائي معطل.</string>
+    <string name="myvpn_single">مدخل واحد دون احتياطي تلقائي.</string>
+    <string name="myvpn_pulse">نبض VPN</string>
+    <string name="myvpn_empty">بانتظار الفحص الأول</string>
+    <string name="myvpn_answers">نجح %1$d من %2$d</string>
+    <string name="myvpn_best">الأفضل %1$d مللي ث</string>
+    <string name="myvpn_via">عبر VPN</string>
+    <string name="myvpn_no_proxy">بلا وكيل</string>
+    <string name="myvpn_timeout">لا رد</string>
+    <string name="myvpn_http">HTTP %1$d</string>
+    <string name="myvpn_progress">%1$d / %2$d</string>
+    <string name="myvpn_tcp">TCP · %1$d ملي ثانية</string>
 </resources>

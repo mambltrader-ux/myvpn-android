@@ -34,14 +34,16 @@ internal object ProfileReplacement {
             val matching = sameCountry.filter { (_, candidate) ->
                 MyVpnEntryRules.sameVariant(candidate.remarks, selectedProfile.remarks)
             }
-            if (matching.isNotEmpty()) {
-                return matching.singleOrNull()?.key ?: matching.singleOrNull { (_, candidate) ->
-                    candidate.duplicateIdentity() == selectedProfile.duplicateIdentity()
-                }?.key
-            }
-            // If a variant disappears, only the unique base of this country can replace it.
-            return sameCountry.singleOrNull { (_, candidate) ->
-                MyVpnEntryRules.base(candidate.remarks)
+            // A missing variant can fall back to a base entry of the same country only.
+            val options = matching.ifEmpty { sameCountry.filter { MyVpnEntryRules.base(it.value.remarks) } }
+            options.singleOrNull()?.let { return it.key }
+            val identity = selectedProfile.duplicateIdentity()
+            options.singleOrNull { it.value.duplicateIdentity() == identity }?.let { return it.key }
+            // If the host changed, require a unique match on the remaining connection fields.
+            if (selectedProfile.password.isNullOrBlank()) return null
+            val transport = identity.copy(server = null, serverPort = null)
+            return options.singleOrNull {
+                it.value.duplicateIdentity().copy(server = null, serverPort = null) == transport
             }?.key
         }
 

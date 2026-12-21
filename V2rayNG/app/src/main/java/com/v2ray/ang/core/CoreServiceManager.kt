@@ -49,6 +49,7 @@ object CoreServiceManager {
     private val coreController: CoreController = CoreNativeManager.newCoreController(CoreCallback())
     private val mMsgReceive = ReceiveMessageHandler()
     private var currentConfig: ProfileItem? = null
+    @Volatile private var entryChoice: MyVpnRoute? = null
     private var processFinder: XrayProcessFinder? = null
     private var browserDialer: IDialerService? = null
     private var networkMonitor: NetworkMonitor? = null
@@ -153,6 +154,7 @@ object CoreServiceManager {
         if (dialerAddr.isNotNullEmpty()) {
             CoreNativeManager.reconcileBrowserDialer(dialerAddr)
         }
+        entryChoice = null
         coreController.startLoop(result.content, tunFd)
 
         if (!isRunning()) {
@@ -411,6 +413,7 @@ object CoreServiceManager {
          * @return 0 for success, any other value for failure.
          */
         override fun shutdown(): Long {
+            entryChoice = null
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: CoreCallback shutdown")
             return 0
         }
@@ -422,6 +425,10 @@ object CoreServiceManager {
          * @return Always returns 0.
          */
         override fun onEmitStatus(l: Long, s: String?): Long {
+            if (l == MyVpnRoute.STATUS) {
+                entryChoice = MyVpnRoute.parse(s)
+                return 0
+            }
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: CoreCallback onEmitStatus $s")
             return 0
         }
@@ -481,6 +488,12 @@ object CoreServiceManager {
                 AppConfig.MSG_QUERY_OWN_VPN -> {
                     // Only the matching app's VPN daemon may acknowledge this ordered request.
                     if (isOrderedBroadcast && serviceControl.getService() is android.net.VpnService && isRunning()) {
+                        val route = entryChoice ?: if (MyVpnEntryRules.manualReserve(currentConfig?.remarks)) {
+                            MyVpnRoute.MANUAL
+                        } else {
+                            MyVpnRoute.SINGLE
+                        }
+                        resultData = route.wire
                         resultCode = Activity.RESULT_OK
                     }
                 }

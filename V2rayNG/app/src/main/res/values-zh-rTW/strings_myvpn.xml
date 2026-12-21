@@ -2,7 +2,7 @@
 <resources>
     <string name="myvpn_path">VPN</string>
     <string name="myvpn_auto">自動選擇入口</string>
-    <string name="myvpn_hint">選擇一般設定以使用可用的備用入口。</string>
+    <string name="myvpn_hint">連線至 VPN 後可查看入口狀態。</string>
     <string name="myvpn_explain">同一國家有相符的備用設定時，Xray 會檢查兩個入口。手動選擇備用設定即可只用該入口。重新連線後生效。</string>
     <string name="myvpn_disable">關閉</string>
     <string name="myvpn_enable">開啟</string>
@@ -15,4 +15,22 @@
     <string name="myvpn_country">出口國家 · %1$s</string>
     <string name="myvpn_recheck">已要求切換，請檢查連線。</string>
     <string name="myvpn_mobile_help">分別透過 Wi-Fi 和行動數據測試一般設定檔與備用設定檔。如果某個網路的兩個入口都無法使用，自動選擇無法在該網路上恢復連線。</string>
+    <string name="myvpn_main">兩個入口皆有回應。新連線優先使用主入口。</string>
+    <string name="myvpn_second">兩個入口皆有回應。新連線優先使用備用入口。</string>
+    <string name="myvpn_only_main">只有主入口有回應。</string>
+    <string name="myvpn_only_second">只有備用入口有回應。新連線使用備用入口。</string>
+    <string name="myvpn_probing">正在檢查兩個入口…</string>
+    <string name="myvpn_neither">兩個入口均未通過檢查。</string>
+    <string name="myvpn_manual">已手動選擇備用入口，自動切換已關閉。</string>
+    <string name="myvpn_single">目前的連線只有一個入口，無自動備用入口。</string>
+    <string name="myvpn_pulse">VPN 脈搏</string>
+    <string name="myvpn_empty">正在等待首次檢查</string>
+    <string name="myvpn_answers">成功 %1$d / %2$d</string>
+    <string name="myvpn_best">最快 %1$d 毫秒</string>
+    <string name="myvpn_via">透過 VPN</string>
+    <string name="myvpn_no_proxy">無代理</string>
+    <string name="myvpn_timeout">無回應</string>
+    <string name="myvpn_http">HTTP %1$d</string>
+    <string name="myvpn_progress">%1$d / %2$d</string>
+    <string name="myvpn_tcp">TCP · %1$d ms</string>
 </resources>

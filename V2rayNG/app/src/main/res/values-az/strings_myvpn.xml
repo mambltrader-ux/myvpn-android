@@ -2,7 +2,7 @@
 <resources>
     <string name="myvpn_path">VPN</string>
     <string name="myvpn_auto">Girişin avtomatik seçimi</string>
-    <string name="myvpn_hint">Ehtiyat girişdən istifadə etmək üçün adi profili seçin.</string>
+    <string name="myvpn_hint">Girişlərin vəziyyəti üçün VPN-ə qoşulun.</string>
     <string name="myvpn_explain">Eyni ölkə üçün ehtiyat profil varsa, Xray hər iki girişi yoxlayır. Yalnız ehtiyat girişi istifadə etmək üçün onu əl ilə seçin. Dəyişiklik yenidən qoşulanda tətbiq edilir.</string>
     <string name="myvpn_disable">Söndür</string>
     <string name="myvpn_enable">Yandır</string>
@@ -15,4 +15,22 @@
     <string name="myvpn_country">Çıxış ölkəsi · %1$s</string>
     <string name="myvpn_recheck">Keçid sorğusu göndərildi. Bağlantını yoxlayın.</string>
     <string name="myvpn_mobile_help">Adi və ehtiyat profilləri Wi-Fi və mobil internetdə ayrı-ayrılıqda yoxlayın. Şəbəkədə hər iki giriş əlçatmazdırsa, avtomatik seçim həmin şəbəkədə əlaqəni bərpa edə bilməz.</string>
+    <string name="myvpn_main">Hər iki giriş cavab verdi. Yeni bağlantılar üçün əsas giriş seçildi.</string>
+    <string name="myvpn_second">Hər iki giriş cavab verdi. Yeni bağlantılar üçün ehtiyat giriş seçildi.</string>
+    <string name="myvpn_only_main">Yalnız əsas giriş cavab verdi.</string>
+    <string name="myvpn_only_second">Yalnız ehtiyat giriş cavab verdi. Yeni bağlantılar ondan istifadə edir.</string>
+    <string name="myvpn_probing">Hər iki giriş yoxlanılır…</string>
+    <string name="myvpn_neither">Heç bir giriş yoxlamadan keçmədi.</string>
+    <string name="myvpn_manual">Ehtiyat giriş əl ilə seçildi. Avtomatik keçid söndürülüb.</string>
+    <string name="myvpn_single">Bir giriş var. Avtomatik ehtiyat yoxdur.</string>
+    <string name="myvpn_pulse">VPN nəbzi</string>
+    <string name="myvpn_empty">İlk yoxlama gözlənilir</string>
+    <string name="myvpn_answers">Uğurlu %1$d / %2$d</string>
+    <string name="myvpn_best">Ən yaxşı %1$d ms</string>
+    <string name="myvpn_via">VPN ilə</string>
+    <string name="myvpn_no_proxy">Proksisiz</string>
+    <string name="myvpn_timeout">Cavab yoxdur</string>
+    <string name="myvpn_http">HTTP %1$d</string>
+    <string name="myvpn_progress">%1$d / %2$d</string>
+    <string name="myvpn_tcp">TCP · %1$d ms</string>
 </resources>

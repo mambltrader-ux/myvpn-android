@@ -2,7 +2,7 @@
 <resources>
     <string name="myvpn_path">VPN</string>
     <string name="myvpn_auto">স্বয়ংক্রিয় প্রবেশপথ নির্বাচন</string>
-    <string name="myvpn_hint">বিকল্প প্রবেশপথ ব্যবহার করতে সাধারণ প্রোফাইল বেছে নিন।</string>
+    <string name="myvpn_hint">প্রবেশপথের অবস্থা দেখতে VPN সংযুক্ত করুন।</string>
     <string name="myvpn_explain">একই দেশের বিকল্প প্রোফাইল থাকলে Xray দুটি প্রবেশপথ যাচাই করে। শুধু বিকল্পটি ব্যবহার করতে সেটি বেছে নিন। আবার সংযোগ করলে পরিবর্তন কার্যকর হবে।</string>
     <string name="myvpn_disable">বন্ধ করুন</string>
     <string name="myvpn_enable">চালু করুন</string>
@@ -15,4 +15,22 @@
     <string name="myvpn_country">প্রস্থানের দেশ · %1$s</string>
     <string name="myvpn_recheck">বদলের অনুরোধ করা হয়েছে। সংযোগ যাচাই করুন।</string>
     <string name="myvpn_mobile_help">ওয়াই-ফাই ও মোবাইল ডেটায় সাধারণ ও বিকল্প প্রোফাইল আলাদা করে পরীক্ষা করুন। কোনো নেটওয়ার্কে দুটি প্রবেশপথই বন্ধ থাকলে স্বয়ংক্রিয় নির্বাচন সেখানে সংযোগ ফেরাতে পারবে না।</string>
+    <string name="myvpn_main">দুই পথেই সাড়া মিলেছে। নতুন সংযোগে মূল পথ অগ্রাধিকার পাবে।</string>
+    <string name="myvpn_second">দুই পথেই সাড়া মিলেছে। নতুন সংযোগে বিকল্প পথ অগ্রাধিকার পাবে।</string>
+    <string name="myvpn_only_main">শুধু মূল পথ সাড়া দিয়েছে।</string>
+    <string name="myvpn_only_second">শুধু বিকল্প পথ সাড়া দিয়েছে। নতুন সংযোগ এই পথ নেবে।</string>
+    <string name="myvpn_probing">দুটি পথ পরীক্ষা চলছে…</string>
+    <string name="myvpn_neither">কোনো পথই পরীক্ষায় সফল হয়নি।</string>
+    <string name="myvpn_manual">বিকল্প পথ নিজে বাছা হয়েছে। স্বয়ংক্রিয় পরিবর্তন বন্ধ।</string>
+    <string name="myvpn_single">একটি পথ আছে। স্বয়ংক্রিয় বিকল্প নেই।</string>
+    <string name="myvpn_pulse">VPN স্পন্দন</string>
+    <string name="myvpn_empty">প্রথম পরীক্ষার অপেক্ষায়</string>
+    <string name="myvpn_answers">সফল %1$d / %2$d</string>
+    <string name="myvpn_best">সেরা %1$d মিসে</string>
+    <string name="myvpn_via">VPN দিয়ে</string>
+    <string name="myvpn_no_proxy">প্রক্সি ছাড়া</string>
+    <string name="myvpn_timeout">সাড়া নেই</string>
+    <string name="myvpn_http">HTTP %1$d</string>
+    <string name="myvpn_progress">%1$d / %2$d</string>
+    <string name="myvpn_tcp">TCP · %1$d মিলিসেকেন্ড</string>
 </resources>

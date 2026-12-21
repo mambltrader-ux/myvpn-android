@@ -31,11 +31,13 @@ go mod tidy
 go test -count=1 -run '^TestMyVPN' github.com/xtls/xray-core/app/observatory
 test "$(go list -m -f '{{.Dir}}' github.com/xtls/xray-core)" = "$stage/core"
 gomobile bind -target=android -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' -o libv2ray.aar ./
+# On arm64 the compiler emits the short URL suffix as machine instructions.
+# Verify the unique diagnostic of the strict code path in the linked library.
 python3 - <<'PY'
 from zipfile import ZipFile
 with ZipFile("libv2ray.aar") as z:
     for abi in ("arm64-v8a","armeabi-v7a","x86","x86_64"):
-        if b"#myvpn-204" not in z.read(f"jni/{abi}/libgojni.so"):
+        if b"unexpected response to MyVPN availability check" not in z.read(f"jni/{abi}/libgojni.so"):
             raise SystemExit(f"Missing strict observation in {abi}")
 PY
 cp libv2ray.aar "$target"

@@ -59,10 +59,20 @@ public final class MyVpnEntryChecks {
         equal(false, MyVpnEntryRules.isVariant(TITLE, "🇩🇪 Германия · белый список", "белый список"));
         equal(true, MyVpnEntryRules.sameVariant(TITLE + " · техработы · Резерв",BACKUP));
         equal(false, MyVpnEntryRules.sameVariant(TITLE,BACKUP));
+        equal(true, MyVpnEntryRules.sameVariant(BACKUP, "нидерланды · Резерв"));
+        equal(true, MyVpnEntryRules.sameVariant(TITLE, "🇳🇱  Нидерланды  "));
+        equal(false, MyVpnEntryRules.sameVariant(TITLE, "🇩🇪 Нидерланды"));
+        equal(false, MyVpnEntryRules.sameVariant(TITLE, "🇳🇱 Другая страна"));
+        equal(false, MyVpnEntryRules.sameVariant("🇳🇱", "🇳🇱"));
+        equal(null, MyVpnEntryRules.reserve(main, Collections.singletonList(
+            node("b", GROUP, "нидерланды · Резерв", SECOND, 443, "one"))));
         equal(true, MyVpnEntryRules.manualReserve(BACKUP));
         equal(true, MyVpnEntryRules.checkSucceeded(204,true));
         equal(false, MyVpnEntryRules.checkSucceeded(200,true));
         equal(false, MyVpnEntryRules.checkSucceeded(302,true));
+        equal(false, MyVpnEntryRules.checkSucceeded(403,false));
+        equal(false, MyVpnEntryRules.checkSucceeded(451,false));
+        equal(false, MyVpnEntryRules.checkSucceeded(403,true));
         equal(false, MyVpnEntryRules.checkSucceeded(503,false));
         equal(true, MyVpnEntryRules.checkSucceeded(200,false));
     }

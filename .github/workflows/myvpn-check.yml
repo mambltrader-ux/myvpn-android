@@ -149,7 +149,7 @@ jobs:
                           raise SystemExit(f'Missing {lib} for {abi}')
                   native = {p.rsplit('/',1)[1] for p in aar.namelist()
                             if p.startswith('jni/' + abi + '/') and p.endswith('.so')}
-                  if b'#myvpn-204' not in archive.read(f'lib/{abi}/libgojni.so'):
+                  if b'unexpected response to MyVPN availability check' not in archive.read(f'lib/{abi}/libgojni.so'):
                       raise SystemExit(f'Incorrect core in {abi}')
                   if not native or not native.issubset(files):
                       raise SystemExit(f'Missing Xray native libraries for {abi}')
@@ -221,6 +221,9 @@ jobs:
           adb shell cmd connectivity airplane-mode enable
           adb shell svc wifi disable
           adb shell input keyevent 82
+          adb shell wm size 1080x2340
+          adb shell wm density 440
+          adb shell settings put system screen_off_timeout 600000
           pkg=ru.myvpn.app.v246.reservecheck
           adb install -t MyVPN-Test.apk
           mapfile -t tests < <(find app/build/outputs/apk/androidTest/playstore/debug -name '*.apk' -type f)
@@ -245,3 +248,30 @@ jobs:
           adb shell pidof "$pkg"
           adb shell dumpsys activity activities > "$RUNNER_TEMP/activities.txt"
           grep -F "$pkg/ru.myvpn.ui.HomeActivity" "$RUNNER_TEMP/activities.txt" | cut -c1-160
+          # Empty, offline AVD only. Find the visible network tab without fixed tap coordinates.
+          python3 - <<'PY'
+          import re, subprocess, time, xml.etree.ElementTree as ET
+          def nodes():
+              subprocess.run(['adb', 'shell', 'uiautomator', 'dump', '/sdcard/network.xml'], check=True, timeout=30)
+              xml = subprocess.check_output(['adb', 'exec-out', 'cat', '/sdcard/network.xml'], timeout=10)
+              return list(ET.fromstring(xml).iter('node'))
+          tab = next(n for n in nodes() if n.get('text') == 'Сеть')
+          x0, y0, x1, y1 = map(int, re.findall(r'\d+', tab.get('bounds')))
+          subprocess.run(['adb', 'shell', 'input', 'tap', str((x0+x1)//2), str((y0+y1)//2)], check=True)
+          time.sleep(3)
+          labels = {n.get('text') for n in nodes()}
+          assert {'VPN pulse','Пульс VPN'} & labels, 'VPN pulse missing'
+          assert 'YouTube' in labels, 'Access rows missing'
+          assert {'No proxy','Без прокси'} & labels, 'Wrong offline route'
+          print('The network tab shows pulse history and offline diagnostics')
+          PY
+          adb exec-out screencap -p > "$RUNNER_TEMP/myvpn-network.png"
+          adb shell pidof "$pkg"
+
+      - name: Save the empty offline network screen for layout review
+        uses: actions/upload-artifact@v7
+        with:
+          name: MyVPN-Preview
+          path: ${{ runner.temp }}/myvpn-network.png
+          if-no-files-found: error
+          retention-days: 3

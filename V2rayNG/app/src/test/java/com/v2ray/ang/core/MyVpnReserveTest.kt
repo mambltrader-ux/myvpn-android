@@ -76,4 +76,40 @@ class MyVpnReserveTest {
         candidates["reserve"] = reserve.copy(password = "rotated", remarks = reserve.remarks + " · техработы")
         assertEquals("reserve", ProfileReplacement.findSelectedReplacement(candidates, "prior", reserve, myVpnGroup = true))
     }
+
+    @Test
+    fun duplicateNamesAfterAddressChangeRequireAUniqueTransport() {
+        val moved = base.copy(remarks = "нидерланды", server = "moved.example.org")
+        val candidates = linkedMapOf("other" to moved.copy(password = "test-b"), "moved" to moved)
+        assertEquals("moved", ProfileReplacement.findSelectedReplacement(candidates, "old", base, true))
+        candidates["ambiguous"] = moved.copy(server = "another.example.org")
+        assertNull(ProfileReplacement.findSelectedReplacement(candidates, "old", base, true))
+    }
+
+    @Test
+    fun pulseIsBoundedAndDoesNotCountTimeoutsAsFast() {
+        val pulse = MyVpnPulse()
+        pulse.record(-1)
+        assertNull(pulse.best)
+        pulse.record(0)
+        repeat(MyVpnPulse.LIMIT - 2) { pulse.record(60) }
+        assertEquals(11, pulse.replies)
+        assertEquals(0L, pulse.best)
+        pulse.record(12)
+        pulse.record(-1)
+        assertEquals(12L, pulse.best)
+        assertEquals(12, pulse.samples.size)
+        assertEquals(-1L, pulse.samples.last())
+        pulse.clear()
+        assertEquals(0, pulse.samples.size)
+        assertNull(pulse.best)
+    }
+
+    @Test
+    fun routeReportsAreRestrictedToKnownRoles() {
+        for (route in MyVpnRoute.entries) assertEquals(route, MyVpnRoute.parse(route.wire))
+        assertEquals(MyVpnRoute.ONLY_RESERVE, MyVpnRoute.parse("only-reserve"))
+        assertNull(MyVpnRoute.parse("https://example.org"))
+        assertNull(MyVpnRoute.parse(null))
+    }
 }

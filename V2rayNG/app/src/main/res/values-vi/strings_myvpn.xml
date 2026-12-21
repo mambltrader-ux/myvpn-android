@@ -2,7 +2,7 @@
 <resources>
     <string name="myvpn_path">VPN</string>
     <string name="myvpn_auto">Tự chọn điểm vào</string>
-    <string name="myvpn_hint">Chọn cấu hình thường để dùng điểm vào dự phòng nếu có.</string>
+    <string name="myvpn_hint">Kết nối VPN để xem trạng thái các đầu vào.</string>
     <string name="myvpn_explain">Nếu có cấu hình dự phòng cùng quốc gia, Xray sẽ kiểm tra cả hai điểm vào. Hãy chọn cấu hình dự phòng nếu chỉ muốn dùng điểm đó. Thay đổi có hiệu lực khi kết nối lại.</string>
     <string name="myvpn_disable">Tắt</string>
     <string name="myvpn_enable">Bật</string>
@@ -15,4 +15,22 @@
     <string name="myvpn_country">Quốc gia đầu ra · %1$s</string>
     <string name="myvpn_recheck">Đã yêu cầu chuyển. Hãy kiểm tra kết nối.</string>
     <string name="myvpn_mobile_help">Hãy thử riêng cấu hình thường và dự phòng trên Wi-Fi và dữ liệu di động. Nếu cả hai điểm vào đều không truy cập được trên một mạng thì chế độ tự chọn không thể khôi phục kết nối trên mạng đó.</string>
+    <string name="myvpn_main">Cả hai đều phản hồi. Kết nối mới ưu tiên đầu vào chính.</string>
+    <string name="myvpn_second">Cả hai đều phản hồi. Kết nối mới ưu tiên đầu vào dự phòng.</string>
+    <string name="myvpn_only_main">Chỉ đầu vào chính phản hồi.</string>
+    <string name="myvpn_only_second">Chỉ đầu vào dự phòng phản hồi. Kết nối mới sẽ dùng đầu vào này.</string>
+    <string name="myvpn_probing">Đang kiểm tra cả hai đầu vào…</string>
+    <string name="myvpn_neither">Cả hai đầu vào đều không đạt.</string>
+    <string name="myvpn_manual">Đã chọn thủ công đầu vào dự phòng. Tự động chuyển đã tắt.</string>
+    <string name="myvpn_single">Một đầu vào. Không có dự phòng tự động.</string>
+    <string name="myvpn_pulse">Nhịp VPN</string>
+    <string name="myvpn_empty">Chờ lần kiểm tra đầu tiên</string>
+    <string name="myvpn_answers">Đạt %1$d trên %2$d</string>
+    <string name="myvpn_best">Tốt nhất %1$d ms</string>
+    <string name="myvpn_via">Qua VPN</string>
+    <string name="myvpn_no_proxy">Không proxy</string>
+    <string name="myvpn_timeout">Không phản hồi</string>
+    <string name="myvpn_http">HTTP %1$d</string>
+    <string name="myvpn_progress">%1$d / %2$d</string>
+    <string name="myvpn_tcp">TCP · %1$d mili giây</string>
 </resources>
