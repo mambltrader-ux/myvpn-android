@@ -248,25 +248,17 @@ jobs:
           adb shell pidof "$pkg"
           adb shell dumpsys activity activities > "$RUNNER_TEMP/activities.txt"
           grep -F "$pkg/ru.myvpn.ui.HomeActivity" "$RUNNER_TEMP/activities.txt" | cut -c1-160
-          # Empty, offline AVD only. Find the visible network tab without fixed tap coordinates.
-          python3 - <<'PY'
-          import re, subprocess, time, xml.etree.ElementTree as ET
-          def nodes():
-              subprocess.run(['adb', 'shell', 'uiautomator', 'dump', '/sdcard/network.xml'], check=True, timeout=30)
-              xml = subprocess.check_output(['adb', 'exec-out', 'cat', '/sdcard/network.xml'], timeout=10)
-              return list(ET.fromstring(xml).iter('node'))
-          tab = next(n for n in nodes() if n.get('text') == 'Сеть')
-          x0, y0, x1, y1 = map(int, re.findall(r'\d+', tab.get('bounds')))
-          subprocess.run(['adb', 'shell', 'input', 'tap', str((x0+x1)//2), str((y0+y1)//2)], check=True)
-          time.sleep(3)
-          labels = {n.get('text') for n in nodes()}
-          assert {'VPN pulse','Пульс VPN'} & labels, 'VPN pulse missing'
-          assert 'YouTube' in labels, 'Access rows missing'
-          assert {'No proxy','Без прокси'} & labels, 'Wrong offline route'
-          print('The network tab shows pulse history and offline diagnostics')
+          adb shell am force-stop "$pkg"
+          adb shell am instrument -w -e myvpnAvd true \
+            -e class com.v2ray.ang.core.MyVpnNetworkDeviceTest \
+            "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/network-test.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/network-test.txt"
+          adb exec-out run-as "$pkg" cat cache/myvpn-network.png > "$RUNNER_TEMP/myvpn-network.png"
+          python3 - "$RUNNER_TEMP/myvpn-network.png" <<'PY'
+          import sys
+          from pathlib import Path
+          assert Path(sys.argv[1]).read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
           PY
-          adb exec-out screencap -p > "$RUNNER_TEMP/myvpn-network.png"
-          adb shell pidof "$pkg"
 
       - name: Save the empty offline network screen for layout review
         uses: actions/upload-artifact@v7
