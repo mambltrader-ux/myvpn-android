@@ -94,7 +94,7 @@ class MyVpnReserveDeviceTest {
     @Test
     fun importSelectRefreshAndStartNativeCore() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        assumeTrue(context.packageName == "ru.myvpn.app.v247.reservecheck")
+        assumeTrue(context.packageName == "ru.myvpn.app.v248.reservecheck")
         assumeTrue(InstrumentationRegistry.getArguments().getString("myvpnAvd") == "true")
         check(MmkvManager.decodeAllServerList().isEmpty())
         assertEquals(false, runBlocking { MessageHelper.queryOwnVpn(context) })

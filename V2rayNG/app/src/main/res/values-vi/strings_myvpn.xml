@@ -39,5 +39,10 @@
     <string name="myvpn_switching">Đang đổi · %1$s → %2$s</string>
     <string name="myvpn_path_failed">VPN đang bật nhưng các trang thử không phản hồi. Hãy kiểm tra mạng hoặc chọn cấu hình khác.</string>
     <string name="myvpn_mixed">VPN phản hồi nhưng kiểm tra điểm vào thất bại.</string>
-    <string name="myvpn_previous">Không có phản hồi khi cập nhật</string>
+    <string name="myvpn_auto_title">Tự động · thử hồ sơ</string>
+    <string name="myvpn_auto_test">Kiểm tra Internet qua các hồ sơ</string>
+    <string name="myvpn_auto_failed">Không có hồ sơ nào phản hồi. Giữ nguyên lựa chọn.</string>
+    <string name="myvpn_retry">Đang thử lại…</string>
+    <string name="myvpn_previous">Lần kiểm tra máy chủ trước đã thất bại</string>
+    <string name="myvpn_tcp_label">TCP</string>
 </resources>

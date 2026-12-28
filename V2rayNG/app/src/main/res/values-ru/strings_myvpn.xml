@@ -39,5 +39,10 @@
     <string name="myvpn_switching">Меняем страну · %1$s → %2$s</string>
     <string name="myvpn_path_failed">VPN включён, но тестовые сайты не ответили. Проверьте сеть или выберите другой профиль.</string>
     <string name="myvpn_mixed">Через VPN есть ответ, хотя проверка входов не прошла.</string>
-    <string name="myvpn_previous">При обновлении не было ответа</string>
+    <string name="myvpn_auto_title">Авто · по доступу</string>
+    <string name="myvpn_auto_test">Проверить интернет через профили</string>
+    <string name="myvpn_auto_failed">Ни один профиль не ответил. Выбор сохранён.</string>
+    <string name="myvpn_retry">Проверяем снова…</string>
+    <string name="myvpn_previous">Ранее проверка сервера не прошла</string>
+    <string name="myvpn_tcp_label">TCP</string>
 </resources>

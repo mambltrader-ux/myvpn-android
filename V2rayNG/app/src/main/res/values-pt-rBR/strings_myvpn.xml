@@ -39,5 +39,10 @@
     <string name="myvpn_switching">Mudando de %1$s para %2$s</string>
     <string name="myvpn_path_failed">A VPN está ligada, mas os sites de teste não responderam. Verifique a rede ou escolha outro perfil.</string>
     <string name="myvpn_mixed">A VPN respondeu, mas a verificação das entradas falhou.</string>
-    <string name="myvpn_previous">Sem resposta na última atualização</string>
+    <string name="myvpn_auto_title">Automático · testar perfis</string>
+    <string name="myvpn_auto_test">Testar a internet pelos perfis</string>
+    <string name="myvpn_auto_failed">Nenhum perfil respondeu. Seleção mantida.</string>
+    <string name="myvpn_retry">Tentando de novo…</string>
+    <string name="myvpn_previous">O teste anterior do servidor falhou</string>
+    <string name="myvpn_tcp_label">TCP</string>
 </resources>

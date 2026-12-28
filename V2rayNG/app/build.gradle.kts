@@ -22,8 +22,8 @@ android {
         applicationId = "ru.myvpn.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = if (myVpnReserveCheck) 767 else 765
-        versionName = if (myVpnReserveCheck) "2.4.7" else "2.4.5"
+        versionCode = if (myVpnReserveCheck) 768 else 765
+        versionName = if (myVpnReserveCheck) "2.4.8" else "2.4.5"
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {
@@ -50,7 +50,7 @@ android {
     buildTypes {
         if (myVpnReserveCheck) {
             getByName("debug") {
-                applicationIdSuffix = ".v247.reservecheck"
+                applicationIdSuffix = ".v248.reservecheck"
             }
         }
         release {

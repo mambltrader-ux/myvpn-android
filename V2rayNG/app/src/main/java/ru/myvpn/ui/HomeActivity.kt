@@ -60,6 +60,14 @@ import com.v2ray.ang.core.MyVpnReserve
 import com.v2ray.ang.core.MyVpnRoute
 import com.v2ray.ang.core.MyVpnPulse
 import com.v2ray.ang.core.MyVpnRecovery
+import com.v2ray.ang.core.MyVpnReachability
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 import com.v2ray.ang.dto.RealPingResult
 import com.v2ray.ang.dto.TestServiceMessage
 import com.v2ray.ang.extension.serializable
@@ -356,7 +364,7 @@ private var DEV_ID = ""
 private var DEV_MODEL = ""
 private fun initDev(ctx: Context) {
     if (DEV_ID.isEmpty()) DEV_ID = try { android.provider.Settings.Secure.getString(ctx.contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: "" } catch (e: Throwable) { "" }
-    val prefix = if (AppConfig.ANG_PACKAGE.endsWith(".v247.reservecheck")) "Test 247 " else ""
+    val prefix = if (AppConfig.ANG_PACKAGE.endsWith(".v248.reservecheck")) "Test 248 " else ""
     DEV_MODEL = (prefix + Build.MANUFACTURER + " " + Build.MODEL).take(30)
 }
 private fun isOurSub(url: String) = MyVpnEntryRules.ownsSubscription(url)
@@ -703,6 +711,20 @@ class HomeActivity : AppCompatActivity() {
     private lateinit var countrySwitch: androidx.appcompat.widget.SwitchCompat
     private lateinit var countryNote: TextView
     private var alternateJob: Job? = null
+    private var autoJob: Job? = null
+    private var detailJob: Job? = null
+    private val probeClient by lazy {
+        OkHttpClient.Builder()
+            .callTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .connectionPool(okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.SECONDS))
+            .build()
+    }
     private var accessCheck: Job? = null
     private var visibleGuid: String? = null
     private lateinit var exitCode: TextView
@@ -789,6 +811,8 @@ class HomeActivity : AppCompatActivity() {
 
     override fun onPause() {
         ui.removeCallbacks(tick)
+        autoJob?.cancel()
+        detailJob?.cancel()
         cancelAlternate()
         daemonCheck?.cancel()
         legacyCheck?.cancel()
@@ -949,14 +973,14 @@ class HomeActivity : AppCompatActivity() {
             background = box(CARD, 14, 1, LINE); setPadding(dp(14), 0, dp(14), 0)
             addView(icon(I_SEARCH, MUTED, 18)); addView(search, lp(0, -2, 0, 1f))
         }, lp(-1, dp(46)))
-        autoSub = text("Подбирается по пингу", 12f, Color.parseColor("#9FE1CB"))
+        autoSub = text(getString(R.string.myvpn_auto_test), 12f, Color.parseColor("#9FE1CB"))
         c.addView(hrow(12).apply {
             background = box(ACC_BG, 18, 1, ACC); setPadding(dp(16), dp(14), dp(16), dp(14))
             addView(FrameLayout(context).apply {
                 background = box(ACC, 12); layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
                 addView(IconView(context, I_BOLT, BG, 2.2f), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
             })
-            addView(vcol(2).apply { addView(text("Авто — самый быстрый", 15f, TXT, 1)); addView(autoSub) }, lp(0, -2, 0, 1f))
+            addView(vcol(2).apply { addView(text(getString(R.string.myvpn_auto_title), 15f, TXT, 1)); addView(autoSub) }, lp(0, -2, 0, 1f))
             addView(text("Выбрать", 12f, ACC, 1))
             setOnClickListener { pickFastest() }
         })
@@ -1016,7 +1040,7 @@ class HomeActivity : AppCompatActivity() {
         for (s in items) {
             val isSel = s.guid == sel
             val pingColor = when { s.ping < 0 -> MUTED; s.ping < 50 -> ACC; s.ping < 100 -> AMBER; else -> CORAL }
-            val label = when { s.ping < 0 -> "проверка"; s.ping < 50 -> "отлично"; s.ping < 100 -> "хорошо"; else -> "далеко" }
+            val label = getString(R.string.myvpn_tcp_label)
             listBox.addView(hrow(12).apply {
                 background = box(if (isSel) Color.parseColor("#0F2A33") else CARD, 16, 1, if (isSel) Color.parseColor("#2C6B6E") else LINE)
                 setPadding(dp(14), dp(10), dp(14), dp(10))
@@ -1328,7 +1352,7 @@ class HomeActivity : AppCompatActivity() {
             val col = if (k == i) ACC else MUTED
             ic.color = col; ic.invalidate(); tv.setTextColor(col)
         }
-        if (i == 1) { reloadServers(); pingServers() }
+        if (i == 1) { reloadServers(); pingServers() } else autoJob?.cancel()
         if (i == 2) runChecks() else accessCheck?.cancel()
     }
 
@@ -1539,13 +1563,13 @@ class HomeActivity : AppCompatActivity() {
     /** Связи нет: тихо обновляем серверы; если адрес входа поменялся — сами переподключаемся. */
     private fun autoHeal() {
         val now = SystemClock.elapsedRealtime()
-        if (healing?.isActive == true || subscriptionRefresh?.isActive == true ||
+        if (healing?.isActive == true || subscriptionRefresh?.isActive == true || autoJob?.isActive == true ||
             (healAt != 0L && now - healAt < 10 * 60_000L)
         ) return
         val selected = current()?.guid ?: return
         healAt = now
         healing = lifecycleScope.launch {
-            val reconnect = withContext(Dispatchers.IO) {
+            val (updatedGuid, reconnect) = withContext(Dispatchers.IO) {
                 if (MmkvManager.getSelectServer() != selected) return@withContext null
                 val old = MmkvManager.decodeServerConfig(selected) ?: return@withContext null
                 val oldEntry = ProfileEntry(selected, old)
@@ -1559,13 +1583,17 @@ class HomeActivity : AppCompatActivity() {
                 if (updated.subscriptionId != old.subscriptionId ||
                     !MyVpnEntryRules.sameVariant(updated.remarks, old.remarks)
                 ) return@withContext null
-                old.duplicateIdentity() != updated.duplicateIdentity()
+                id to (old.duplicateIdentity() != updated.duplicateIdentity())
             } ?: return@launch
-            if (isFinishing || isDestroyed) return@launch
-            reloadServers()
-            if (running && noNet && reconnect && !starting) {
-                LauncherManager.restartService(this@HomeActivity)
-            }
+            val refreshed = withContext(Dispatchers.IO) { Engine.servers() }
+            val active = reconnect && running && noNet && !starting &&
+                MessageHelper.queryOwnVpn(applicationContext) == true
+            if (isFinishing || isDestroyed || visibleGuid != selected) return@launch
+            // Re-importing a subscription can replace GUIDs and invalidate the old sample.
+            val restart = active && running && noNet && !starting
+            healing = null
+            reloadServers(refreshed)
+            if (restart && current()?.guid == updatedGuid) LauncherManager.restartService(this@HomeActivity)
         }
     }
 
@@ -2008,6 +2036,15 @@ class HomeActivity : AppCompatActivity() {
         daemonCheck = lifecycleScope.launch {
             val snapshot = MessageHelper.queryVpnSnapshot(applicationContext) ?: return@launch
             val up = snapshot.active
+            val expected = visibleGuid
+            if (up && healing?.isActive != true && subscriptionRefresh?.isActive != true) {
+                val changed = withContext(Dispatchers.IO) {
+                    if (MmkvManager.getSelectServer() != expected) Engine.servers() else null
+                }
+                if (changed != null && expected == visibleGuid && healing?.isActive != true &&
+                    subscriptionRefresh?.isActive != true
+                ) reloadServers(changed)
+            }
             activeRoute = snapshot.route
             if (up == running) {
                 if (up && latency < 0 && failCount == 0) refreshOnline()
@@ -2100,14 +2137,56 @@ class HomeActivity : AppCompatActivity() {
         renderList(); updateServerCard(); show(0)
     }
 
-    private fun fastest() = servers.asSequence()
-        .filter { it.ping >= 0 && !MyVpnEntryRules.manualReserve(it.remarks) }
-        .minWithOrNull(compareBy<Srv> { MyVpnEntryRules.warned(it.remarks) }.thenBy { it.ping })
-
     private fun pickFastest() {
-        val best = fastest()
-        if (best == null) { toast(getString(R.string.myvpn_try_other)); return }
-        choose(best)
+        if (autoJob?.isActive == true || starting || alternateJob?.isActive == true) return
+        if (subscriptionRefresh?.isActive == true || healing?.isActive == true) {
+            return toast(getString(R.string.connection_test_testing))
+        }
+        val from = visibleGuid ?: return toast(getString(R.string.toast_server_not_found_in_group))
+        val network = networkId() ?: return toast(getString(R.string.myvpn_try_other))
+        val snapshot = servers
+        autoJob = lifecycleScope.launch {
+            autoSub.setText(R.string.connection_test_testing)
+            try {
+                val ids: Set<String> = withContext(Dispatchers.IO) {
+                    if (!SettingsManager.isVpnMode() || SettingsManager.isRootMode()) return@withContext emptySet()
+                    val group = MmkvManager.decodeServerConfig(from)?.subscriptionId ?: return@withContext emptySet()
+                    val sub = MmkvManager.decodeSubscription(group) ?: return@withContext emptySet()
+                    if (!sub.enabled || !MyVpnEntryRules.ownsSubscription(sub.url) ||
+                        !sub.prevProfile.isNullOrBlank() || !sub.nextProfile.isNullOrBlank()
+                    ) return@withContext emptySet()
+                    val known = MmkvManager.decodeServerList(group).toSet()
+                    if (from !in known) return@withContext emptySet()
+                    snapshot.mapNotNull { item ->
+                        if (item.guid !in known || MyVpnEntryRules.manualReserve(item.remarks)) return@mapNotNull null
+                        val p = MmkvManager.decodeServerConfig(item.guid) ?: return@mapNotNull null
+                        item.guid.takeIf {
+                            p.configType == com.v2ray.ang.enums.EConfigType.VLESS &&
+                                p.subscriptionId == group && p.security == AppConfig.REALITY && p.insecure != true
+                        }
+                    }.take(8).toSet()
+                }
+                if (ids.isEmpty()) return@launch toast(getString(R.string.myvpn_try_other))
+                val best = testProfiles(ids, 14_000L)
+                if (withContext(Dispatchers.IO) { MmkvManager.getSelectServer() } != from ||
+                    visibleGuid != from || networkId() != network || snapshot !== servers
+                ) return@launch
+                val next = snapshot.singleOrNull { it.guid == best }
+                if (next == null) {
+                    toast(getString(R.string.myvpn_auto_failed))
+                } else {
+                    autoJob = null
+                    if (next.guid != from || !running || noNet) choose(next) else show(0)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LogUtil.w(AppConfig.TAG, "MyVPN profile test failed in VPN mode for $from", e)
+                toast(getString(R.string.myvpn_auto_failed))
+            } finally {
+                autoSub.setText(R.string.myvpn_auto_test)
+            }
+        }
     }
 
     private fun reloadServers(refreshed: List<Srv> = Engine.servers()) {
@@ -2148,8 +2227,6 @@ class HomeActivity : AppCompatActivity() {
         srvBars.color = when { p < 0 -> MUTED; p < 150 -> ACC; p < 300 -> AMBER; else -> CORAL }
         srvPing.setTextColor(srvBars.color)
         if (::exitCode.isInitialized) { exitCode.text = s.code; exitName.text = listOf(s.name, s.city).filter { it.isNotBlank() }.distinct().joinToString(" · ") }
-        val best = fastest()
-        if (::autoSub.isInitialized) autoSub.text = if (best != null) "Сейчас: ${best.name}, ${best.ping} мс" else "Подбирается по пингу"
     }
 
     private fun pingServers() {
@@ -2212,6 +2289,7 @@ class HomeActivity : AppCompatActivity() {
             power.label = if (running) timerText() else if (starting) "…" else "Старт"
             pill.text = when {
                 running && noNet -> getString(R.string.myvpn_no_response)
+                running && failCount == 1 -> getString(R.string.myvpn_retry)
                 running && latency < 0 -> getString(R.string.connection_test_testing)
                 running -> getString(R.string.myvpn_response)
                 starting -> getString(R.string.connection_test_testing)
@@ -2252,6 +2330,8 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun invalidateChecks() {
+        autoJob?.cancel()
+        detailJob?.cancel()
         cancelAlternate()
         legacyCheck?.cancel()
         onlineCheck?.cancel()
@@ -2270,7 +2350,7 @@ class HomeActivity : AppCompatActivity() {
         totalTv.text = "—"
     }
 
-    private data class Probe(val delay: Long, val tcp: Long, val country: String, val network: Long?)
+    private data class Probe(val delay: Long, val network: Long?)
 
     private fun networkId(): Long? {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return null
@@ -2282,13 +2362,26 @@ class HomeActivity : AppCompatActivity() {
         }
     }
 
-    private fun tunnelLatency(): Long {
-        for (url in listOf(AppConfig.DELAY_TEST_URL, "https://cp.cloudflare.com/generate_204",
-                "https://www.youtube.com/generate_204")) {
-            val value = checkUrl(url, true).latency
-            if (value >= 0) return value
+    private suspend fun tunnelLatency(): Long {
+        val client = probeClient.newBuilder().proxy(Engine.proxy()).build()
+        return MyVpnReachability.measure(listOf(AppConfig.DELAY_TEST_URL,
+            "https://cp.cloudflare.com/generate_204", "https://www.youtube.com/generate_204")) { url ->
+            suspendCancellableCoroutine<Long> { result ->
+                val request = Request.Builder().url(url).header("Connection", "close").build()
+                val call = client.newCall(request)
+                val started = SystemClock.elapsedRealtime()
+                result.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: java.io.IOException) {
+                        if (result.isActive) result.resume(-1L)
+                    }
+                    override fun onResponse(call: Call, response: Response) {
+                        val ok = response.use { MyVpnEntryRules.checkSucceeded(it.code, true) }
+                        if (result.isActive) result.resume(if (ok) SystemClock.elapsedRealtime() - started else -1L)
+                    }
+                })
+            }
         }
-        return -1
     }
 
     private fun cancelAlternate() {
@@ -2297,35 +2390,42 @@ class HomeActivity : AppCompatActivity() {
         recovery.clear()
     }
 
-    /** Test one GUID through a temporary core in the existing test process. No subscription-wide actions. */
-    private suspend fun probeAlternative(guid: String): Boolean {
+    /** Test specific GUIDs only. Leave subscription sorting, removal and the live VPN alone. */
+    private suspend fun testProfiles(ids: Set<String>, timeout: Long): String? {
         val token = java.util.UUID.randomUUID().toString()
-        val result = CompletableDeferred<Boolean>()
+        val result = CompletableDeferred<Unit>()
+        val delays = mutableMapOf<String, Long>()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent == null || intent.getStringExtra(MessageHelper.EXTRA_REQUEST_ID) != token) return
                 when (intent.getIntExtra("key", 0)) {
                     AppConfig.MSG_MEASURE_CONFIG_SUCCESS -> {
                         val sample = intent.serializable<RealPingResult>("content") ?: return
-                        if (sample.guid == guid) result.complete(sample.delayMillis >= 0)
+                        if (sample.guid in ids) delays[sample.guid] = sample.delayMillis
+                        if (delays.size == ids.size) result.complete(Unit)
                     }
-                    AppConfig.MSG_MEASURE_CONFIG_CANCEL, AppConfig.MSG_MEASURE_CONFIG_FINISH -> result.complete(false)
+                    AppConfig.MSG_MEASURE_CONFIG_CANCEL -> {
+                        delays.clear()
+                        result.complete(Unit)
+                    }
+                    AppConfig.MSG_MEASURE_CONFIG_FINISH -> result.complete(Unit)
                 }
             }
         }
         ContextCompat.registerReceiver(this, receiver, IntentFilter(AppConfig.BROADCAST_ACTION_ACTIVITY),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         return try {
-            val task = TestServiceMessage(AppConfig.MSG_MEASURE_CONFIG_START, serverGuids = listOf(guid))
+            val task = TestServiceMessage(AppConfig.MSG_MEASURE_CONFIG_START, serverGuids = ids.toList())
             MessageHelper.sendMsg2TestService(this, task, token)
-            withTimeoutOrNull(30_000L) { result.await() } == true
+            withTimeoutOrNull(timeout) { result.await() }
+            MyVpnReachability.quickest(ids, delays)
         } finally {
             unregisterReceiver(receiver)
         }
     }
 
     private fun tryAlternative(selected: Srv, network: Long) {
-        if (healing?.isActive == true || subscriptionRefresh?.isActive == true || starting) return
+        if (healing?.isActive == true || subscriptionRefresh?.isActive == true || autoJob?.isActive == true || starting) return
         alternateJob = lifecycleScope.launch {
             if (!switching.compareAndSet(false, true)) return@launch
             try {
@@ -2336,7 +2436,7 @@ class HomeActivity : AppCompatActivity() {
                     return@launch
                 }
                 countryNote.setText(R.string.myvpn_testing_exit)
-                if (!probeAlternative(other.guid)) {
+                if (testProfiles(setOf(other.guid), 30_000L) != other.guid) {
                     autoHeal()
                     return@launch
                 }
@@ -2382,18 +2482,10 @@ class HomeActivity : AppCompatActivity() {
                 val network = networkId()
                 val latency = tunnelLatency()
                 if (network != networkId()) return@withContext null
-                // The selected profile stays constant while Xray may send a request through either entry.
-                val entry = MmkvManager.decodeServerConfig(selected.guid)?.let { ProfileEntry(selected.guid, it) }
-                val paired = entry != null && MyVpnReserve.enabled(applicationContext) &&
-                    MyVpnReserve.match(entry, MyVpnReserve.siblings(entry)) != null
-                val entryMs = if (paired) -1L else tcpMs(selected.host, selected.port)
-                val country = if (latency < 0) "" else countryThroughTunnel()
-                if (MmkvManager.getSelectServer() == selected.guid && network == networkId()) {
-                    Probe(latency, entryMs, country, network)
-                } else null
+                if (MmkvManager.getSelectServer() == selected.guid) Probe(latency, network) else null
             } ?: return@launch
             if (!running || isFinishing || isDestroyed || visibleGuid != selected.guid) return@launch
-            val (lat, first, ip, network) = result
+            val (lat, network) = result
             pulse.record(lat)
             renderPulse()
             latency = lat
@@ -2408,16 +2500,25 @@ class HomeActivity : AppCompatActivity() {
             } else if (noNet && !wasDown && !armed) {
                 autoHeal()
             }
-            val code = ip.uppercase(Locale.ROOT)
-            ipTv.text = if (lat >= 0 && code.length == 2 && code.all { it in 'A'..'Z' }) {
-                getString(R.string.myvpn_country, Country.detect(code)[1])
-            } else ""
-            // A successful TCP handshake is not a measurement of the international hop.
-            hop1.text = if (first >= 0 && activeRoute in listOf(MyVpnRoute.SINGLE, MyVpnRoute.MANUAL)) {
-                getString(R.string.myvpn_tcp, first)
-            } else ""
             totalTv.text = if (lat >= 0) getString(R.string.server_test_delay_value, lat) else "—"
             updateServerCard()
+            detailJob?.cancel()
+            ipTv.text = ""
+            hop1.text = ""
+            // A slow TCP dial or country lookup must not delay the VPN status.
+            val single = activeRoute == MyVpnRoute.SINGLE || activeRoute == MyVpnRoute.MANUAL
+            detailJob = lifecycleScope.launch {
+                val (first, code) = withContext(Dispatchers.IO) {
+                    val tcp = if (single) tcpMs(selected.host, selected.port) else -1L
+                    val ip = if (lat >= 0) countryThroughTunnel() else ""
+                    tcp to ip.uppercase(Locale.ROOT)
+                }
+                if (!running || visibleGuid != selected.guid || networkId() != network) return@launch
+                if (code.length == 2 && code.all { it in 'A'..'Z' }) {
+                    ipTv.text = getString(R.string.myvpn_country, Country.detect(code)[1])
+                }
+                if (first >= 0) hop1.text = getString(R.string.myvpn_tcp, first)
+            }
         }
     }
 

@@ -39,5 +39,10 @@
     <string name="myvpn_switching">تغییر از %1$s به %2$s</string>
     <string name="myvpn_path_failed">VPN روشن است ولی سایت‌های آزمایشی پاسخ ندادند. شبکه را بررسی کنید یا نمایه دیگری برگزینید.</string>
     <string name="myvpn_mixed">VPN پاسخ داد ولی بررسی ورودی‌ها ناموفق بود.</string>
-    <string name="myvpn_previous">در به‌روزرسانی پاسخی نبود</string>
+    <string name="myvpn_auto_title">انتخاب خودکار</string>
+    <string name="myvpn_auto_test">آزمایش اینترنت از طریق پروفایل‌ها</string>
+    <string name="myvpn_auto_failed">هیچ پروفایلی پاسخ نداد. انتخاب تغییر نکرد.</string>
+    <string name="myvpn_retry">تلاش دوباره…</string>
+    <string name="myvpn_previous">آزمایش قبلی سرور ناموفق بود</string>
+    <string name="myvpn_tcp_label">TCP</string>
 </resources>

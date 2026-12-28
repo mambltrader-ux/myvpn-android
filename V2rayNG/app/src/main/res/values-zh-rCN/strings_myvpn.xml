@@ -39,5 +39,10 @@
     <string name="myvpn_switching">正在切换 · %1$s → %2$s</string>
     <string name="myvpn_path_failed">VPN 已开启，但测试网站没有响应。请检查网络或选择其他配置。</string>
     <string name="myvpn_mixed">VPN 有响应，但入口检查失败。</string>
-    <string name="myvpn_previous">上次更新时无响应</string>
+    <string name="myvpn_auto_title">自动选择</string>
+    <string name="myvpn_auto_test">通过各配置测试网络连接</string>
+    <string name="myvpn_auto_failed">没有配置响应。已保留当前选择。</string>
+    <string name="myvpn_retry">正在重试…</string>
+    <string name="myvpn_previous">上次服务器检测失败</string>
+    <string name="myvpn_tcp_label">TCP</string>
 </resources>

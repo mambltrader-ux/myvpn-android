@@ -1,5 +1,11 @@
 package com.v2ray.ang.core
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
 /** A closed vocabulary for the app-scoped status reply. No profile data is sent. */
 internal enum class MyVpnRoute(val wire: String) {
     SINGLE("single"), MANUAL("manual"), CHECKING("checking"),
@@ -66,4 +72,40 @@ internal class MyVpnRecovery {
                       alternativePassed: Boolean, active: Boolean): Boolean =
             expected == actual && !originalRecovered && alternativePassed && active
     }
+}
+
+/** A single deadline covers all destinations. A slow destination cannot hide an earlier reply. */
+internal object MyVpnReachability {
+    suspend fun measure(
+        urls: List<String>,
+        budget: Long = 5500L,
+        stagger: Long = 450L,
+        request: suspend (String) -> Long
+    ): Long = withTimeoutOrNull(budget) {
+        coroutineScope {
+            if (urls.isEmpty()) return@coroutineScope -1L
+            val winner = CompletableDeferred<Long>()
+            val jobs = urls.mapIndexed { i, url ->
+                launch {
+                    delay(stagger * i)
+                    val value = request(url)
+                    if (value >= 0) winner.complete(value)
+                }
+            }
+            val outstanding = java.util.concurrent.atomic.AtomicInteger(jobs.size)
+            jobs.forEach { job ->
+                job.invokeOnCompletion {
+                    if (outstanding.decrementAndGet() == 0) winner.complete(-1L)
+                }
+            }
+            try {
+                winner.await()
+            } finally {
+                jobs.forEach { it.cancel() }
+            }
+        }
+    } ?: -1L
+
+    fun quickest(ids: Set<String>, delays: Map<String, Long>): String? =
+        ids.filter { (delays[it] ?: -1L) >= 0 }.minByOrNull { delays.getValue(it) }
 }

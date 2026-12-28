@@ -39,5 +39,10 @@
     <string name="myvpn_switching">عوض وابیدن از %1$s به %2$s</string>
     <string name="myvpn_path_failed">VPN روشنه ولی سایتای آزمایشی جواب نِدادن. شبکه نِه بررسی کُن یا نمایه دیگه نِه انتخاب کُن.</string>
     <string name="myvpn_mixed">VPN جواب دا ولی بررسی ورودی‌ها ناموفق بید.</string>
-    <string name="myvpn_previous">وقت به‌روزرسانی جواب نِدا</string>
+    <string name="myvpn_auto_title">انتخاب خودکار</string>
+    <string name="myvpn_auto_test">اینترنت نِه با پروفیلا آزمایش کن</string>
+    <string name="myvpn_auto_failed">هیچ پروفیلی جواب نِدا. انتخاب عوض نَبو.</string>
+    <string name="myvpn_retry">باز امتحان اِکُنُم…</string>
+    <string name="myvpn_previous">آزمایش قبلی سرور جواب نِدا</string>
+    <string name="myvpn_tcp_label">TCP</string>
 </resources>

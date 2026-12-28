@@ -39,5 +39,10 @@
     <string name="myvpn_switching">Dəyişdirilir · %1$s → %2$s</string>
     <string name="myvpn_path_failed">VPN aktivdir, amma sınaq saytları cavab vermədi. Şəbəkəni yoxlayın və ya başqa profil seçin.</string>
     <string name="myvpn_mixed">VPN cavab verdi, amma giriş yoxlaması alınmadı.</string>
-    <string name="myvpn_previous">Yenilənəndə cavab gəlmədi</string>
+    <string name="myvpn_auto_title">Avtomatik seçim</string>
+    <string name="myvpn_auto_test">Profillərlə interneti yoxla</string>
+    <string name="myvpn_auto_failed">Heç bir profil cavab vermədi. Seçim saxlanıldı.</string>
+    <string name="myvpn_retry">Yenidən yoxlanılır…</string>
+    <string name="myvpn_previous">Əvvəlki server yoxlaması uğursuz oldu</string>
+    <string name="myvpn_tcp_label">TCP</string>
 </resources>

@@ -163,4 +163,45 @@ class MyVpnReserveTest {
         check(!MyVpnRecovery.canSwitch(1, 1, false, false, true))
         check(!MyVpnRecovery.canSwitch(1, 1, false, true, false))
     }
+
+    @Test
+    fun slowFirstDestinationCannotMaskAReply() {
+        kotlinx.coroutines.runBlocking {
+            var cancelled = false
+            val answer = MyVpnReachability.measure(listOf("slow", "ok"), 2000, 5) { url ->
+                if (url == "slow") {
+                    try {
+                        kotlinx.coroutines.awaitCancellation()
+                    } finally {
+                        cancelled = true
+                    }
+                }
+                72L
+            }
+            assertEquals(72L, answer)
+            assertEquals(true, cancelled)
+        }
+    }
+
+    @Test
+    fun wholeCheckHasOneDeadlineAndRequiresSuccess() {
+        kotlinx.coroutines.runBlocking {
+            val urls = listOf("first", "second")
+            assertEquals(-1L, MyVpnReachability.measure(urls, 50, 1) { kotlinx.coroutines.awaitCancellation() })
+            assertEquals(-1L, MyVpnReachability.measure(urls, 2000, 0) { -1L })
+            assertEquals(-1L, MyVpnReachability.measure(emptyList()) { 0L })
+            assertEquals(0L, MyVpnReachability.measure(urls, 2000, 0) { if (it == "first") -1L else 0L })
+        }
+    }
+
+    @Test
+    fun autoOnlyRanksSuccessfulRequestedProfiles() {
+        val group = setOf("main", "de", "nl", "missing")
+        val bad = mapOf("main" to -1L, "outside" to 1L)
+        assertNull(MyVpnReachability.quickest(group, bad))
+        assertNull(MyVpnReachability.quickest(group, emptyMap()))
+        val good = bad + mapOf("de" to 120L, "nl" to 280L)
+        assertEquals("de", MyVpnReachability.quickest(group, good))
+        assertEquals("nl", MyVpnReachability.quickest(group, good + ("nl" to 0L)))
+    }
 }

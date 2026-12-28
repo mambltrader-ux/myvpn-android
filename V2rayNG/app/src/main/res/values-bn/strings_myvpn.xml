@@ -39,5 +39,10 @@
     <string name="myvpn_switching">পরিবর্তন হচ্ছে · %1$s → %2$s</string>
     <string name="myvpn_path_failed">VPN চালু কিন্তু পরীক্ষার সাইট থেকে উত্তর নেই। নেটওয়ার্ক পরীক্ষা করুন বা অন্য প্রোফাইল বাছুন।</string>
     <string name="myvpn_mixed">VPN উত্তর দিয়েছে কিন্তু প্রবেশপথ পরীক্ষা ব্যর্থ হয়েছে।</string>
-    <string name="myvpn_previous">আপডেটের সময় উত্তর আসেনি</string>
+    <string name="myvpn_auto_title">স্বয়ংক্রিয় নির্বাচন</string>
+    <string name="myvpn_auto_test">প্রোফাইল দিয়ে ইন্টারনেট পরীক্ষা করুন</string>
+    <string name="myvpn_auto_failed">কোনো প্রোফাইল সাড়া দেয়নি। নির্বাচন অপরিবর্তিত।</string>
+    <string name="myvpn_retry">আবার চেষ্টা করা হচ্ছে…</string>
+    <string name="myvpn_previous">সার্ভারের আগের পরীক্ষা ব্যর্থ হয়েছে</string>
+    <string name="myvpn_tcp_label">TCP</string>
 </resources>

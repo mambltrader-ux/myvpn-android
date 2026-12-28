@@ -33,7 +33,7 @@ class MyVpnNetworkDeviceTest {
     fun openNetworkAndCheckOfflineStatus() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        assumeTrue(context.packageName == "ru.myvpn.app.v247.reservecheck")
+        assumeTrue(context.packageName == "ru.myvpn.app.v248.reservecheck")
         assumeTrue(InstrumentationRegistry.getArguments().getString("myvpnAvd") == "true")
         check(MmkvManager.decodeAllServerList().isEmpty())
         val stamp = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
@@ -44,6 +44,11 @@ class MyVpnNetworkDeviceTest {
             // Traffic graphs redraw every second. Read the actual views on the main thread
             // instead of waiting for an accessibility event-free second.
             instrumentation.runOnMainSync {
+                val countries = labels(activity.window.decorView).single { it.text.toString() == "Страны" }
+                check((countries.parent as View).performClick())
+                val hints = labels(activity.window.decorView).map { it.text.toString() }
+                check(activity.getString(R.string.myvpn_auto_test) in hints)
+                check(activity.getString(R.string.myvpn_auto_title) in hints)
                 val tab = labels(activity.window.decorView).single { it.text.toString() == "Сеть" }
                 check((tab.parent as View).performClick())
             }
