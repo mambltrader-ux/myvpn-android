@@ -187,6 +187,17 @@ object MmkvManager {
         }
     }
 
+    /** A slow connection test must never undo a selection or import made while it ran. */
+    internal fun selectIfCurrent(expected: String, next: String, subscriptionId: String): Boolean =
+        withProfileIndexLock {
+            if (getSelectServer() != expected || expected == next || subscriptionId.isBlank()) {
+                return@withProfileIndexLock false
+            }
+            val group = decodeServerList(subscriptionId)
+            expected in group && next in group && decodeServerConfig(next)?.subscriptionId == subscriptionId &&
+                mainStorage.encode(KEY_SELECTED_SERVER, next)
+        }
+
     /**
      * Encodes the server list for a given subscription.
      * Saves to the subscription's serverList (including default subscription for ungrouped servers).

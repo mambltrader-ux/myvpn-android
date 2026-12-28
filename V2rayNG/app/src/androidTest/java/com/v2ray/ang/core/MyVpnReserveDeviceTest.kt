@@ -94,7 +94,7 @@ class MyVpnReserveDeviceTest {
     @Test
     fun importSelectRefreshAndStartNativeCore() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        assumeTrue(context.packageName == "ru.myvpn.app.v246.reservecheck")
+        assumeTrue(context.packageName == "ru.myvpn.app.v247.reservecheck")
         assumeTrue(InstrumentationRegistry.getArguments().getString("myvpnAvd") == "true")
         check(MmkvManager.decodeAllServerList().isEmpty())
         assertEquals(false, runBlocking { MessageHelper.queryOwnVpn(context) })
@@ -149,12 +149,26 @@ class MyVpnReserveDeviceTest {
             assertTrue(MyVpnReserve.setEnabled(false))
             assertSingle(config(runtime, main))
             assertTrue(MyVpnReserve.setEnabled(true))
-            MmkvManager.setSelectServer(backup)
+            assertFalse(MmkvManager.selectIfCurrent(backup, main, group))
+            assertFalse(MmkvManager.selectIfCurrent(main, backup, "wrong-group"))
+            assertTrue(MmkvManager.selectIfCurrent(main, backup, group))
             importLinks(true)
             val refreshed = requireNotNull(MmkvManager.getSelectServer())
             assertTrue(refreshed != backup)
             assertEquals("$country · техработы · Резерв", MmkvManager.decodeServerConfig(refreshed)?.remarks)
             assertSingle(config(runtime, refreshed))
+            assertFalse(MmkvManager.selectIfCurrent(backup, main, group))
+
+            // Use the panel's order and two distinct country credentials at one endpoint.
+            val de = link("127.0.0.2", "🇩🇪 Германия").replace("000000000033@", "000000000044@")
+            val payload = listOf(link("127.0.0.2", country), de).joinToString("\n")
+            assertEquals(2, AngConfigManager.importBatchConfig(payload, group, false).first)
+            val chosen = requireNotNull(MmkvManager.getSelectServer())
+            assertEquals(country, MmkvManager.decodeServerConfig(chosen)?.remarks)
+            val candidate = requireNotNull(MyVpnReserve.otherExit(chosen))
+            assertEquals("🇩🇪 Германия", candidate.profile.remarks)
+            assertTrue(MmkvManager.selectIfCurrent(chosen, candidate.guid, group))
+            assertEquals(candidate.guid, MmkvManager.getSelectServer())
         } finally {
             MmkvManager.removeSubscription(group)
         }

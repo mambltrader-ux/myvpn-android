@@ -9,7 +9,7 @@ internal object ProfileReplacement {
 
     /**
      * Finds the profile that should become selected after publishing a replacement batch.
-     * The first profile becomes selected when the store has no current selection.
+     * MyVPN starts with a regular entry. Other groups keep their prior import order.
      */
     fun findSelectedReplacement(
         profiles: Map<String, ProfileItem>,
@@ -19,7 +19,7 @@ internal object ProfileReplacement {
     ): String? {
         if (profiles.isEmpty()) return null
         if (currentSelection.isNullOrBlank()) {
-            if (myVpnGroup) MyVpnReserve.initialSelection(profiles)?.let { return it }
+            if (myVpnGroup) return MyVpnReserve.initialSelection(profiles)
             return profiles.keys.first()
         }
         if (selectedProfile == null) return null

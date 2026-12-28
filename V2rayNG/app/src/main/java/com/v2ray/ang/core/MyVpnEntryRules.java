@@ -33,7 +33,7 @@ public final class MyVpnEntryRules {
     }
 
     /** The panel may add or remove a maintenance notice without changing the route. */
-    private static String label(String value) {
+    public static String label(String value) {
         return value == null ? "" : value.trim().replace(MAINTENANCE, "").trim();
     }
 
@@ -43,6 +43,22 @@ public final class MyVpnEntryRules {
         if (result.startsWith("[") && result.endsWith("]"))
             result = result.substring(1, result.length() - 1);
         return result.endsWith(".") ? result.substring(0, result.length() - 1) : result;
+    }
+
+    public static boolean warned(String title) {
+        return title != null && title.contains(MAINTENANCE);
+    }
+
+    /** Alternate exits must be a known pair in exactly the same mode, never a manual backup. */
+    public static boolean alternate(String title, String candidate) {
+        String a = label(title), b = label(candidate);
+        if (!base(a) && !legacyVariant(a)) return false;
+        String nl = "🇳🇱 Нидерланды", de = "🇩🇪 Германия";
+        for (String mode : new String[] {"", XHTTP, WL}) {
+            if ((nl + mode).equals(a)) return (de + mode).equals(b);
+            if ((de + mode).equals(a)) return (nl + mode).equals(b);
+        }
+        return false;
     }
 
     public static boolean manualReserve(String title) {

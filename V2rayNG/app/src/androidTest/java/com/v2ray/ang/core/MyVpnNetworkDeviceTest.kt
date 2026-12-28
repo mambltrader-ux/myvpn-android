@@ -33,7 +33,7 @@ class MyVpnNetworkDeviceTest {
     fun openNetworkAndCheckOfflineStatus() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        assumeTrue(context.packageName == "ru.myvpn.app.v246.reservecheck")
+        assumeTrue(context.packageName == "ru.myvpn.app.v247.reservecheck")
         assumeTrue(InstrumentationRegistry.getArguments().getString("myvpnAvd") == "true")
         check(MmkvManager.decodeAllServerList().isEmpty())
         val stamp = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
@@ -62,6 +62,14 @@ class MyVpnNetworkDeviceTest {
                 val texts = labels(root).map { it.text.toString() }
                 check(activity.getString(R.string.myvpn_pulse) in texts)
                 check(activity.getString(R.string.myvpn_hint) in texts)
+                val toggle = labels(root).single { it.text.toString() == activity.getString(R.string.myvpn_recovery) }
+                    as androidx.appcompat.widget.SwitchCompat
+                check(!toggle.isChecked && toggle.isEnabled)
+                check(activity.getString(R.string.myvpn_recovery_hint) in texts)
+                toggle.performClick()
+                check(toggle.isChecked)
+                toggle.performClick()
+                check(!toggle.isChecked)
                 check("YouTube" in texts)
                 check(texts.count { it == activity.getString(R.string.myvpn_no_proxy) } == 6)
                 check(texts.count { it == activity.getString(R.string.myvpn_timeout) } == 6)

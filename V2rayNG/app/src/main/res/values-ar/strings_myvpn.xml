@@ -33,4 +33,11 @@
     <string name="myvpn_http">HTTP %1$d</string>
     <string name="myvpn_progress">%1$d / %2$d</string>
     <string name="myvpn_tcp">TCP · %1$d ملي ثانية</string>
+    <string name="myvpn_recovery">تغيير البلد تلقائيًا</string>
+    <string name="myvpn_recovery_hint">عند فتح MyVPN وبعد فشل 3 فحوص نجرب بلدًا آخر بنفس الوضع. نبدّل مرة واحدة إذا استجاب.</string>
+    <string name="myvpn_testing_exit">جارٍ فحص بلد آخر…</string>
+    <string name="myvpn_switching">التبديل من %1$s إلى %2$s</string>
+    <string name="myvpn_path_failed">الشبكة الخاصة قيد التشغيل لكن مواقع الاختبار لم تستجب. تحقق من الشبكة أو اختر ملفًا آخر.</string>
+    <string name="myvpn_mixed">استجابت الشبكة الخاصة لكن فشل فحص المداخل.</string>
+    <string name="myvpn_previous">لا استجابة عند آخر تحديث</string>
 </resources>

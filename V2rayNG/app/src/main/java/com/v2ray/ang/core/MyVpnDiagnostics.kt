@@ -30,3 +30,40 @@ internal class MyVpnPulse {
 
     fun clear() = values.clear()
 }
+
+/** One foreground session. Never carry failed requests across networks or a manual change. */
+internal class MyVpnRecovery {
+    private var network: Long? = null
+    private var lastAttempt: Long? = null
+    private var firstFailure = 0L
+    private var failures = 0
+
+    fun clear() {
+        network = null
+        lastAttempt = null
+        failures = 0
+    }
+
+    fun shouldTest(enabled: Boolean, networkId: Long?, replied: Boolean, now: Long): Boolean {
+        if (!enabled || networkId == null || replied) {
+            clear()
+            return false
+        }
+        if (networkId != network) {
+            clear()
+            network = networkId
+        }
+        if (failures == 0) firstFailure = now
+        failures++
+        if (failures < 3 || now - firstFailure < 10_000L) return false
+        if (lastAttempt?.let { now - it < 60_000L } == true) return false
+        lastAttempt = now
+        return true
+    }
+
+    companion object {
+        fun canSwitch(expected: Long, actual: Long?, originalRecovered: Boolean,
+                      alternativePassed: Boolean, active: Boolean): Boolean =
+            expected == actual && !originalRecovered && alternativePassed && active
+    }
+}

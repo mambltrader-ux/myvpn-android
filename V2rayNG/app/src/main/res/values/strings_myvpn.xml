@@ -33,4 +33,11 @@
     <string name="myvpn_http">HTTP %1$d</string>
     <string name="myvpn_progress">%1$d / %2$d</string>
     <string name="myvpn_tcp">TCP · %1$d ms</string>
+    <string name="myvpn_recovery">Automatic country switch</string>
+    <string name="myvpn_recovery_hint">While MyVPN is open, after 3 failed checks try another country in the same mode. Switch once if it responds.</string>
+    <string name="myvpn_testing_exit">Testing another country…</string>
+    <string name="myvpn_switching">Connecting from %1$s to %2$s</string>
+    <string name="myvpn_path_failed">VPN is on, but no test site responded. Check your network or try another profile.</string>
+    <string name="myvpn_mixed">The VPN responded, but the entry checks failed.</string>
+    <string name="myvpn_previous">No response at the last update</string>
 </resources>

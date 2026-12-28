@@ -33,4 +33,11 @@
     <string name="myvpn_http">HTTP %1$d</string>
     <string name="myvpn_progress">%1$d / %2$d</string>
     <string name="myvpn_tcp">TCP · %1$d ms</string>
+    <string name="myvpn_recovery">自動切換國家</string>
+    <string name="myvpn_recovery_hint">開啟 MyVPN 時，連續 3 次檢查失敗後將以相同模式測試其他國家。有回應時僅切換一次。</string>
+    <string name="myvpn_testing_exit">正在測試其他國家…</string>
+    <string name="myvpn_switching">正在切換 · %1$s → %2$s</string>
+    <string name="myvpn_path_failed">VPN 已開啟，但測試網站沒有回應。請檢查網路或選擇其他設定。</string>
+    <string name="myvpn_mixed">VPN 有回應，但入口檢查失敗。</string>
+    <string name="myvpn_previous">上次更新時無回應</string>
 </resources>

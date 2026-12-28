@@ -33,4 +33,11 @@
     <string name="myvpn_http">HTTP %1$d</string>
     <string name="myvpn_progress">%1$d / %2$d</string>
     <string name="myvpn_tcp">TCP · %1$d mili giây</string>
+    <string name="myvpn_recovery">Tự chuyển quốc gia</string>
+    <string name="myvpn_recovery_hint">Khi MyVPN đang mở, sau 3 lần kiểm tra thất bại, thử quốc gia khác ở cùng chế độ. Chỉ đổi một lần nếu có phản hồi.</string>
+    <string name="myvpn_testing_exit">Đang thử quốc gia khác…</string>
+    <string name="myvpn_switching">Đang đổi · %1$s → %2$s</string>
+    <string name="myvpn_path_failed">VPN đang bật nhưng các trang thử không phản hồi. Hãy kiểm tra mạng hoặc chọn cấu hình khác.</string>
+    <string name="myvpn_mixed">VPN phản hồi nhưng kiểm tra điểm vào thất bại.</string>
+    <string name="myvpn_previous">Không có phản hồi khi cập nhật</string>
 </resources>

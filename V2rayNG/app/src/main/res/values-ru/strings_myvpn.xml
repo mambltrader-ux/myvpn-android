@@ -33,4 +33,11 @@
     <string name="myvpn_http">HTTP %1$d</string>
     <string name="myvpn_progress">%1$d / %2$d</string>
     <string name="myvpn_tcp">TCP · %1$d мс</string>
+    <string name="myvpn_recovery">Автосмена страны</string>
+    <string name="myvpn_recovery_hint">Пока MyVPN открыт, после 3 неудачных проверок попробуем другую страну в том же режиме. Переключимся один раз, если она ответит.</string>
+    <string name="myvpn_testing_exit">Проверяем другую страну…</string>
+    <string name="myvpn_switching">Меняем страну · %1$s → %2$s</string>
+    <string name="myvpn_path_failed">VPN включён, но тестовые сайты не ответили. Проверьте сеть или выберите другой профиль.</string>
+    <string name="myvpn_mixed">Через VPN есть ответ, хотя проверка входов не прошла.</string>
+    <string name="myvpn_previous">При обновлении не было ответа</string>
 </resources>

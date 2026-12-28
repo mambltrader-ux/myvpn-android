@@ -112,4 +112,55 @@ class MyVpnReserveTest {
         assertNull(MyVpnRoute.parse("https://example.org"))
         assertNull(MyVpnRoute.parse(null))
     }
+
+    @Test
+    fun firstImportWithBrokenPairNeverPicksTheBottomReserve() {
+        val alternate = base.copy(remarks = "🇩🇪 Германия · антиглушилка", network = "xhttp")
+        val lone = reserve.copy(remarks = "🇩🇪 Германия · техработы · Резерв")
+        val batch = linkedMapOf("r" to lone, "xh" to alternate, "p" to base)
+        assertEquals("p", ProfileReplacement.findSelectedReplacement(batch, null, null, true))
+        assertEquals("xh", MyVpnReserve.initialSelection(batch - "p"))
+        assertNull(MyVpnReserve.initialSelection(mapOf("r" to lone)))
+        assertEquals("🇩🇪 Германия · Резерв", MyVpnEntryRules.label(lone.remarks))
+    }
+
+    @Test
+    fun failoverIsSameModeAndSameAccountOnly() {
+        for (mode in listOf("", " · антиглушилка", " · белый список")) {
+            val p = base.copy(remarks = base.remarks + mode, network = if (mode.contains("анти")) "xhttp" else "tcp")
+            val q = p.copy(remarks = "🇩🇪 Германия · техработы" + mode, password = "test-b")
+            val main = ProfileEntry("source", p)
+            val exit = ProfileEntry("target", q)
+            assertEquals(exit, MyVpnReserve.alternate(main, listOf(main, exit)))
+            assertEquals(main, MyVpnReserve.alternate(exit, listOf(main, exit)))
+            assertNull(MyVpnReserve.alternate(main, listOf(exit, exit.copy(guid = "duplicate"))))
+            for (invalid in listOf(q.copy(subscriptionId = "sub-b"), q.copy(password = p.password),
+                    q.copy(remarks = "🇩🇪 Германия · Резерв"), q.copy(insecure = true),
+                    q.copy(security = "tls"), q.copy(server = "other.example.org"),
+                    q.copy(remarks = "🇩🇪 Германия" + if (mode.isEmpty()) " · белый список" else ""))) {
+                assertNull(MyVpnReserve.alternate(main, listOf(ProfileEntry("candidate", invalid))))
+            }
+        }
+        assertNull(MyVpnReserve.alternate(ProfileEntry("manual", reserve),
+            listOf(ProfileEntry("b", reserve.copy(remarks = "🇩🇪 Германия · Резерв", password = "test-b")))))
+    }
+
+    @Test
+    fun noSwitchAfterRecoveryOrDuringHandover() {
+        val state = MyVpnRecovery()
+        fun sample(t: Long, id: Long? = 1L, pass: Boolean = false, on: Boolean = true) =
+            state.shouldTest(on, id, pass, t)
+        check(!sample(0) && !sample(5000) && !sample(9999))
+        check(sample(10000) && !sample(15000) && sample(70000))
+        check(!sample(75000, pass = true))
+        check(!sample(80000) && !sample(85000) && !sample(90000, 2))
+        check(!sample(95000, 2) && !sample(100000, null))
+        check(!sample(110000) && !sample(115000) && !sample(120000, on = false))
+        check(!sample(125000) && !sample(130000) && sample(135000))
+        check(MyVpnRecovery.canSwitch(1, 1, false, true, true))
+        check(!MyVpnRecovery.canSwitch(1, 2, false, true, true))
+        check(!MyVpnRecovery.canSwitch(1, 1, true, true, true))
+        check(!MyVpnRecovery.canSwitch(1, 1, false, false, true))
+        check(!MyVpnRecovery.canSwitch(1, 1, false, true, false))
+    }
 }

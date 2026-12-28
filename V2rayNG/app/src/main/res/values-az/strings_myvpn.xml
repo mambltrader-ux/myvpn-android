@@ -33,4 +33,11 @@
     <string name="myvpn_http">HTTP %1$d</string>
     <string name="myvpn_progress">%1$d / %2$d</string>
     <string name="myvpn_tcp">TCP · %1$d ms</string>
+    <string name="myvpn_recovery">Ölkəni avtomatik dəyiş</string>
+    <string name="myvpn_recovery_hint">MyVPN açıq olanda 3 uğursuz yoxlamadan sonra eyni rejimdə başqa ölkə sınanır. Cavab gələrsə bir dəfə dəyişir.</string>
+    <string name="myvpn_testing_exit">Başqa ölkə yoxlanılır…</string>
+    <string name="myvpn_switching">Dəyişdirilir · %1$s → %2$s</string>
+    <string name="myvpn_path_failed">VPN aktivdir, amma sınaq saytları cavab vermədi. Şəbəkəni yoxlayın və ya başqa profil seçin.</string>
+    <string name="myvpn_mixed">VPN cavab verdi, amma giriş yoxlaması alınmadı.</string>
+    <string name="myvpn_previous">Yenilənəndə cavab gəlmədi</string>
 </resources>

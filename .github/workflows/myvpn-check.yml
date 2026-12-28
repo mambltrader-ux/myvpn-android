@@ -133,9 +133,9 @@ jobs:
           apk="${files[0]}"
           tools="$ANDROID_HOME/build-tools/37.0.0"
           "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/myvpn-badging.txt"
-          grep -F "package: name='ru.myvpn.app.v246.reservecheck'" "$RUNNER_TEMP/myvpn-badging.txt"
-          grep -F "application-label:'MyVPN Test 2.4.6'" "$RUNNER_TEMP/myvpn-badging.txt"
-          grep -F "versionName='2.4.6'" "$RUNNER_TEMP/myvpn-badging.txt"
+          grep -F "package: name='ru.myvpn.app.v247.reservecheck'" "$RUNNER_TEMP/myvpn-badging.txt"
+          grep -F "application-label:'MyVPN Test 2.4.7'" "$RUNNER_TEMP/myvpn-badging.txt"
+          grep -F "versionName='2.4.7'" "$RUNNER_TEMP/myvpn-badging.txt"
           "$tools/apksigner" verify "$apk"
           python3 - "$apk" <<'PY'
           from zipfile import ZipFile
@@ -224,7 +224,7 @@ jobs:
           adb shell wm size 1080x2340
           adb shell wm density 440
           adb shell settings put system screen_off_timeout 600000
-          pkg=ru.myvpn.app.v246.reservecheck
+          pkg=ru.myvpn.app.v247.reservecheck
           adb install -t MyVPN-Test.apk
           mapfile -t tests < <(find app/build/outputs/apk/androidTest/playstore/debug -name '*.apk' -type f)
           test "${#tests[@]}" -ge 1

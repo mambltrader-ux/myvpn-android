@@ -47,12 +47,43 @@ internal object MyVpnReserve {
 
     /** Selection for first import only. The importer stores parsed links in reverse order. */
     internal fun initialSelection(profiles: Map<String, ProfileItem>): String? {
-        val first = profiles.values.firstOrNull() ?: return null
-        if (!MyVpnEntryRules.manualReserve(first.remarks)) return null
-        val records = profiles.map { ProfileEntry(it.key, it.value) }
-        return records.asReversed().firstOrNull {
-            it.profile.subscriptionId == first.subscriptionId && match(it, records) != null
-        }?.guid
+        val ordered = profiles.entries.toList().asReversed()
+        val regular = ordered.filter { MyVpnEntryRules.base(it.value.remarks) }
+        return (regular.firstOrNull { !MyVpnEntryRules.warned(it.value.remarks) }
+            ?: regular.firstOrNull()
+            ?: ordered.firstOrNull { MyVpnEntryRules.legacyVariant(it.value.remarks) })?.key
+    }
+
+    // Only the country-specific credential may differ. Never consider an unrelated account,
+    // a duplicate candidate, or an endpoint with weaker transport settings.
+    internal fun alternate(main: ProfileEntry, entries: List<ProfileEntry>): ProfileEntry? {
+        val p = main.profile
+        if (p.configType != EConfigType.VLESS || p.subscriptionId.isBlank() ||
+            p.security != AppConfig.REALITY || p.insecure == true || p.password.isNullOrBlank() ||
+            p.server.isNullOrBlank() || p.sni.isNullOrBlank() || p.publicKey.isNullOrBlank() ||
+            p.network !in listOf(NetworkType.TCP.type, NetworkType.XHTTP.type)
+        ) return null
+        val identity = p.duplicateIdentity().copy(password = null)
+        return entries.singleOrNull { (id, other) ->
+            id != main.guid && p.subscriptionId == other.subscriptionId &&
+                !other.password.isNullOrBlank() && other.password != p.password &&
+                MyVpnEntryRules.alternate(p.remarks, other.remarks) &&
+                other.duplicateIdentity().copy(password = null) == identity
+        }
+    }
+
+    fun otherExit(guid: String): ProfileEntry? {
+        if (!SettingsManager.isVpnMode() || SettingsManager.isRootMode()) return null
+        val p = MmkvManager.decodeServerConfig(guid) ?: return null
+        val sub = MmkvManager.decodeSubscription(p.subscriptionId) ?: return null
+        if (!sub.enabled || !MyVpnEntryRules.ownsSubscription(sub.url) ||
+            !sub.nextProfile.isNullOrBlank() || !sub.prevProfile.isNullOrBlank()
+        ) return null
+        val ids = MmkvManager.decodeServerList(p.subscriptionId)
+        if (guid !in ids) return null
+        return alternate(ProfileEntry(guid, p), ids.distinct().mapNotNull { id ->
+            MmkvManager.decodeServerConfig(id)?.let { ProfileEntry(id, it) }
+        })
     }
 
     fun siblings(main: ProfileEntry): List<ProfileEntry> {
