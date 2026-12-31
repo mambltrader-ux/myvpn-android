@@ -32,6 +32,35 @@ public final class MyVpnEntryRules {
         }
     }
 
+    /** Preserve opaque query parameters, including an already registered device ID. */
+    public static String secureSubscription(String url) {
+        if (!ownsSubscription(url)) return url;
+        URI uri = URI.create(url.trim());
+        int port = uri.getPort();
+        if (port != -1 && port != ("https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80)) return url;
+        return "https://mysvyaz05.ru" + uri.getRawPath()
+                + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery())
+                + (uri.getRawFragment() == null ? "" : "#" + uri.getRawFragment());
+    }
+
+    public static String deviceSubscription(String url, String device, String encodedModel) {
+        String secure = secureSubscription(url);
+        if (device == null || device.isEmpty() || !ownsSubscription(secure)
+                || !secure.startsWith("https://mysvyaz05.ru/s/")) return secure;
+        URI uri = URI.create(secure);
+        String query = uri.getRawQuery();
+        if (query != null) {
+            for (String part : query.split("&")) {
+                if (part.startsWith("d=") || part.startsWith("%64=")) return secure;
+            }
+        }
+        int index = secure.indexOf('#');
+        String base = index < 0 ? secure : secure.substring(0, index);
+        String suffix = index < 0 ? "" : secure.substring(index);
+        return base + (query == null ? "?" : query.isEmpty() ? "" : "&")
+                + "d=" + device + "&m=" + encodedModel + suffix;
+    }
+
     /** The panel may add or remove a maintenance notice without changing the route. */
     public static String label(String value) {
         return value == null ? "" : value.trim().replace(MAINTENANCE, "").trim();
@@ -68,6 +97,10 @@ public final class MyVpnEntryRules {
     public static boolean base(String title) {
         String name = label(title);
         return !name.isEmpty() && !name.contains(" · ");
+    }
+
+    public static boolean directNetherlands(String title) {
+        return !warned(title) && "🇳🇱 Нидерланды · Напрямую".equals(label(title));
     }
 
     public static boolean legacyVariant(String title) {

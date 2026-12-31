@@ -48,6 +48,21 @@ class MyVpnReserveTest {
     }
 
     @Test
+    fun directNetherlandsIsSelectableAfterCleaningAndOnFirstImport() {
+        val direct = base.copy(remarks = "🇳🇱 Нидерланды · Напрямую", server = "nl.example.org")
+        val only = mapOf("nl" to direct)
+        val both = linkedMapOf("nl" to direct, "old" to base)
+        assertEquals("nl", ProfileReplacement.findSelectedReplacement(only, null, null, true))
+        assertEquals("nl", ProfileReplacement.findSelectedReplacement(both, null, null, true))
+        assertEquals("old", ProfileReplacement.findSelectedReplacement(both, "previous", base, true))
+        assertEquals("nl", ProfileReplacement.findSelectedReplacement(only, "previous", base, true))
+        assertEquals("nl", ProfileReplacement.findSelectedReplacement(both, "previous", direct, true))
+        assertNull(ProfileReplacement.findSelectedReplacement(only, "old", base.copy(subscriptionId = "sub-b"), true))
+        assertNull(ProfileReplacement.findSelectedReplacement(only, "old", base.copy(remarks = "🇩🇪 Германия"), true))
+        assertNull(ProfileReplacement.findSelectedReplacement(only, "other", null, true))
+    }
+
+    @Test
     fun firstImportPreservesManualChoiceAndLegacyOrdering() {
         val reversed = linkedMapOf("r" to reserve, "p" to base)
         assertEquals("p", ProfileReplacement.findSelectedReplacement(reversed, null, null, myVpnGroup = true))

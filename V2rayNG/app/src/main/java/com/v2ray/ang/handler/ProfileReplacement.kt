@@ -9,7 +9,7 @@ internal object ProfileReplacement {
 
     /**
      * Finds the profile that should become selected after publishing a replacement batch.
-     * MyVPN starts with a regular entry. Other groups keep their prior import order.
+     * MyVPN prefers its direct entry on first import. Other groups keep their prior import order.
      */
     fun findSelectedReplacement(
         profiles: Map<String, ProfileItem>,
@@ -34,7 +34,11 @@ internal object ProfileReplacement {
             val matching = sameCountry.filter { (_, candidate) ->
                 MyVpnEntryRules.sameVariant(candidate.remarks, selectedProfile.remarks)
             }
-            // A missing variant can fall back to a base entry of the same country only.
+            // A cleaned NL subscription can drop every old variant, leaving only Direct.
+            if (matching.isEmpty()) {
+                sameCountry.singleOrNull { MyVpnEntryRules.directNetherlands(it.value.remarks) }
+                    ?.let { return it.key }
+            }
             val options = matching.ifEmpty { sameCountry.filter { MyVpnEntryRules.base(it.value.remarks) } }
             options.singleOrNull()?.let { return it.key }
             val identity = selectedProfile.duplicateIdentity()

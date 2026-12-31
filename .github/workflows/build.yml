@@ -17,118 +17,255 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    timeout-minutes: 60
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v7
-      with:
-        submodules: 'recursive'
-        fetch-depth: '0'
-        persist-credentials: false
+      - name: Checkout this revision with both pinned submodules
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
 
-    - name: Setup Android SDK
-      uses: android-actions/setup-android@v4
-      with:
-        log-accepted-android-sdk-licenses: false
-        cmdline-tools-version: '14742923'
-        packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools'
+      - name: Check native revisions and locate the matching Xray release
+        run: |
+          set -euo pipefail
+          for dep in AndroidLibXrayLite hev-socks5-tunnel; do
+            expected=$(git ls-tree HEAD -- "$dep" | awk '$1 == "160000" {print $3}')
+            if [[ -z "$expected" || ! -e "$dep/.git" ]]; then
+              echo "::error::Missing $dep gitlink. Apply the changes to the complete MyVPN repository."
+              exit 1
+            fi
+            test "$(git -C "$dep" rev-parse HEAD)" = "$expected"
+          done
+          tag=$(git -C AndroidLibXrayLite describe --tags --exact-match HEAD) || {
+            echo "::error::No exact release tag for the pinned AndroidLibXrayLite revision."
+            exit 1
+          }
+          echo "CURRENT_TAG=$tag" >> "$GITHUB_ENV"
+          test -s V2rayNG/gradle/wrapper/gradle-wrapper.jar
 
-    - name: Install NDK
-      run: |
-        echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager \
-          --channel=0 \
-          --install "ndk;30.0.16248370"
-        echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> $GITHUB_ENV
-        sed -i '10i\
-        \
-            ndkVersion = "30.0.16248370"' ${{ github.workspace }}/V2rayNG/app/build.gradle.kts
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
 
-    - name: Restore cached libhevtun
-      id: cache-libhevtun-restore
-      uses: actions/cache/restore@v6
-      with:
-        path: ${{ github.workspace }}/libs
-        key: libhevtun-${{ runner.os }}-${{ env.NDK_HOME }}-${{ hashFiles('.git/modules/hev-socks5-tunnel/HEAD') }}-${{ hashFiles('compile-hevtun.sh') }}
+      - name: Test entry matching without Android
+        run: |
+          mkdir -p "$RUNNER_TEMP/myvpn-jvm"
+          javac --release 17 -encoding UTF-8 -d "$RUNNER_TEMP/myvpn-jvm" \
+            V2rayNG/app/src/main/java/com/v2ray/ang/core/MyVpnEntryRules.java \
+            V2rayNG/app/src/test/java/com/v2ray/ang/core/MyVpnEntryChecks.java
+          java -cp "$RUNNER_TEMP/myvpn-jvm" com.v2ray.ang.core.MyVpnEntryChecks
 
-    - name: Build libhevtun
-      if: steps.cache-libhevtun-restore.outputs.cache-hit != 'true'
-      run: |
-        bash compile-hevtun.sh
-    
-    - name: Save libhevtun
-      if: steps.cache-libhevtun-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
-      with:
-        path: ${{ github.workspace }}/libs
-        key: libhevtun-${{ runner.os }}-${{ env.NDK_HOME }}-${{ hashFiles('.git/modules/hev-socks5-tunnel/HEAD') }}-${{ hashFiles('compile-hevtun.sh') }}
+      - name: Set up the project Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools'
 
-    - name: Copy libhevtun
-      run: |
-        cp -r ${{ github.workspace }}/libs ${{ github.workspace }}/V2rayNG/app
+      - name: Install the project NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=0 --install "ndk;30.0.16248370"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
 
-    - name: Fetch AndroidLibXrayLite tag
-      run: |
-        pushd AndroidLibXrayLite
-        CURRENT_TAG=$(git describe --tags --abbrev=0)
-        echo "Current tag in this repo: $CURRENT_TAG"
-        echo "CURRENT_TAG=$CURRENT_TAG" >> $GITHUB_ENV
-        popd
+      - name: Build HEV from the pinned source
+        run: |
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -R libs/. V2rayNG/app/libs/
 
-    - name: Download libv2ray
-      uses: robinraju/release-downloader@v1.13
-      with:
-        repository: '2dust/AndroidLibXrayLite'
-        tag: ${{ env.CURRENT_TAG }}
-        fileName: 'libv2ray.aar'
-        out-file-path: V2rayNG/app/libs/
+      - name: Restore the native core for these exact inputs
+        id: testcore
+        uses: actions/cache/restore@v6
+        with:
+          path: V2rayNG/app/libs/libv2ray.aar
+          key: myvpn-native-v1-${{ env.CURRENT_TAG }}-${{ hashFiles('tools/myvpn-native/**', 'AndroidLibXrayLite/go.mod', 'AndroidLibXrayLite/go.sum') }}
 
-    - name: Setup Java
-      uses: actions/setup-java@v6
-      with:
-        distribution: 'temurin'
-        java-version: '21'
+      - name: Set up the Go toolchain from the pinned wrapper
+        if: steps.testcore.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: AndroidLibXrayLite/go.mod
+          cache: false
 
-    - name: Decode Keystore
-      uses: timheuer/base64-to-file@v2.0.0
-      id: android_keystore
-      with:
-        fileName: "android_keystore.jks"
-        encodedString: ${{ secrets.APP_KEYSTORE_BASE64 }}
+      - name: Download matching assets from libv2ray
+        if: steps.testcore.outputs.cache-hit != 'true'
+        uses: robinraju/release-downloader@v1.13
+        with:
+          repository: '2dust/AndroidLibXrayLite'
+          tag: ${{ env.CURRENT_TAG }}
+          fileName: 'libv2ray.aar'
+          out-file-path: V2rayNG/app/libs/
 
-    - name: Build APK
-      run: |
-        cd ${{ github.workspace }}/V2rayNG
-        echo "sdk.dir=${ANDROID_HOME}" > local.properties
-        chmod 755 gradlew
-        ./gradlew licenseFdroidReleaseReport
-        ./gradlew assembleRelease -Pandroid.injected.signing.store.file=${{ steps.android_keystore.outputs.filePath }} -Pandroid.injected.signing.store.password=${{ secrets.APP_KEYSTORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.APP_KEYSTORE_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.APP_KEY_PASSWORD }}
-    
-    - name: Upload arm64-v8a APK
-      uses: actions/upload-artifact@v7
-      if: ${{  success() }}
-      with:
-        name: arm64-v8a
-        path: ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/*arm64-v8a*.apk
+      - name: Build MyVPN-specific HTTP availability checks
+        if: steps.testcore.outputs.cache-hit != 'true'
+        run: |
+          export ANDROID_NDK_HOME="$NDK_HOME"
+          bash tools/myvpn-native/build.sh
 
-    - name: Upload armeabi-v7a APK
-      uses: actions/upload-artifact@v7
-      if: ${{  success() }}
-      with:
-        name: armeabi-v7a
-        path: ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/*armeabi-v7a*.apk
+      - name: Save the verified native core
+        if: steps.testcore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: V2rayNG/app/libs/libv2ray.aar
+          key: ${{ steps.testcore.outputs.cache-primary-key }}
 
-    - name: Upload x86 APK
-      uses: actions/upload-artifact@v7
-      if: ${{  success() }}
-      with:
-        name: x86-apk
-        path: ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/*x86*.apk
+      - name: Check native dependencies
+        run: |
+          test -s V2rayNG/app/libs/libv2ray.aar
+          chmod +x V2rayNG/gradlew
 
-    - name: Upload universal APK
-      uses: actions/upload-artifact@v7
-      if: ${{ success() }}
-      with:
-        name: universal-apk
-        path: ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/*universal*.apk
+      - name: Run reserve tests and Android unit tests
+        working-directory: V2rayNG
+        run: |
+          ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.core.MyVpnReserveTest
+          ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin :app:assemblePlaystoreDebug
+
+      - name: Build release APKs
+        working-directory: V2rayNG
+        run: |
+          ./gradlew licenseFdroidReleaseReport
+          ./gradlew assembleRelease
+          ./gradlew --stop
+
+      - name: Sign release APKs with the existing MyVPN key
+        working-directory: V2rayNG
+        env:
+          STORE: ${{ secrets.APP_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.APP_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.APP_KEYSTORE_ALIAS }}
+          KEY_PASS: ${{ secrets.APP_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/myvpn.XXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$STORE" | base64 --decode > "$key"
+          unset STORE
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          for apk in app/build/outputs/apk/*/release/*.apk; do
+            "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --v4-signing-enabled false "$apk"
+          done
+
+      - name: Verify the Android package, production certificate and update version
+        working-directory: V2rayNG
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          for apk in app/build/outputs/apk/playstore/release/*.apk; do
+            "$tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signer"
+            grep -Fx 'Signer #1 certificate SHA-256 digest: ae59c14e18649b3ac18ccd944a9bc1873b100efd25cd3cb3b7b3d3c4b26532ea' "$RUNNER_TEMP/signer"
+            "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/package"
+            grep -F "package: name='ru.myvpn.app' " "$RUNNER_TEMP/package"
+            grep -Fx "application-label:'MyVPN Mobile'" "$RUNNER_TEMP/package"
+            if grep -q '^application-debuggable' "$RUNNER_TEMP/package"; then exit 1; fi
+            code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" "$RUNNER_TEMP/package")
+            test "$code" -gt 4000765
+          done
+          cp app/build/outputs/apk/playstore/release/*universal*.apk MyVPN-Mobile.apk
+          sha256sum MyVPN-Mobile.apk >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PYCODE'
+          import zipfile
+          with zipfile.ZipFile("MyVPN-Mobile.apk") as apk:
+              assert apk.testzip() is None
+              for abi in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86"):
+                  for lib in ("libhevsockstun.so", "libhev-socks5-tunnel.so", "libgojni.so"):
+                      assert apk.getinfo(f"lib/{abi}/{lib}").file_size > 0
+                  assert b"unexpected response to MyVPN availability check" in apk.read(f"lib/{abi}/libgojni.so")
+          PYCODE
+
+      - name: Check the signed release on an offline Android emulator
+        timeout-minutes: 15
+        working-directory: V2rayNG
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-35;default;x86_64"
+          "$sdk/sdkmanager" --install "emulator" "$image"
+          # Keep avdmanager and the native emulator on the same runner-local AVD directory.
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avd="$ANDROID_AVD_HOME/myvpn-test.avd"
+          "$sdk/avdmanager" create avd -n myvpn-test -k "$image" -p "$avd" <<< no
+          test -s "$avd/config.ini"
+          if [[ ! -s "$ANDROID_AVD_HOME/myvpn-test.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd" > "$ANDROID_AVD_HOME/myvpn-test.ini"
+          fi
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx myvpn-test
+          if [[ ! -w /dev/kvm ]]; then
+            if command -v setfacl >/dev/null; then
+              sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+            else
+              sudo chgrp "$(id -gn)" /dev/kvm
+              sudo chmod g+rw /dev/kvm
+            fi
+          fi
+          export ANDROID_SERIAL=emulator-5554
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd myvpn-test -port 5554 -no-window -no-audio \
+            -no-snapshot -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 \
+            -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+          for i in {1..120}; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              tail -50 "$RUNNER_TEMP/emulator.log"
+              exit 1
+            fi
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
+              break
+            fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1 || test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell input keyevent 82
+          adb shell wm size 1080x2340
+          adb shell wm density 440
+          adb shell settings put system screen_off_timeout 600000
+          pkg=ru.myvpn.app
+          adb install MyVPN-Mobile.apk
+          adb shell am start -W -n "$pkg/ru.myvpn.ui.HomeActivity" | tee "$RUNNER_TEMP/launch"
+          grep -F 'Status: ok' "$RUNNER_TEMP/launch"
+          sleep 8
+          adb shell pidof "$pkg"
+          adb shell dumpsys activity activities > "$RUNNER_TEMP/activities"
+          grep -F "$pkg/ru.myvpn.ui.HomeActivity" "$RUNNER_TEMP/activities" | cut -c1-160
+
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v7
+        if: ${{  success() }}
+        with:
+          name: arm64-v8a
+          path: ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/*arm64-v8a*.apk
+
+      - name: Upload armeabi-v7a APK
+        uses: actions/upload-artifact@v7
+        if: ${{  success() }}
+        with:
+          name: armeabi-v7a
+          path: ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/*armeabi-v7a*.apk
+
+      - name: Upload x86 APK
+        uses: actions/upload-artifact@v7
+        if: ${{  success() }}
+        with:
+          name: x86-apk
+          path: ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/*x86*.apk
+
+      - name: Upload universal APK
+        uses: actions/upload-artifact@v7
+        if: ${{ success() }}
+        with:
+          name: universal-apk
+          path: ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/*universal*.apk
 
   sign-and-release:
     needs: build

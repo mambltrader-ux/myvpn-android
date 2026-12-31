@@ -55,6 +55,19 @@ public final class MyVpnEntryChecks {
         equal(false, MyVpnEntryRules.ownsSubscription("https://mysvyaz05.ru/ios/demo?auto=1"));
         equal(false, MyVpnEntryRules.ownsSubscription("https://mysvyaz05.ru/s/"));
         equal(false, MyVpnEntryRules.ownsSubscription(null));
+        String old = "http://185.237.186.21/s/demo?d=old&m=My%20Phone#one";
+        String upgraded = "https://mysvyaz05.ru/s/demo?d=old&m=My%20Phone#one";
+        equal(upgraded, MyVpnEntryRules.deviceSubscription(old, "new", "Model"));
+        equal(upgraded, MyVpnEntryRules.deviceSubscription(upgraded, "new", "Model"));
+        equal("https://mysvyaz05.ru/s/demo?sid=5&d=abc&m=My+Phone#x",
+                MyVpnEntryRules.deviceSubscription("http://mysvyaz05.ru/s/demo?sid=5#x", "abc", "My+Phone"));
+        equal("https://mysvyaz05.ru/s/demo", MyVpnEntryRules.deviceSubscription(
+                "http://mysvyaz05.ru:80/s/demo", "", "model"));
+        for (String link : Arrays.asList("http://example.org/s/demo", "http://mysvyaz05.ru.example.org/s/demo",
+                "http://mysvyaz05.ru/ios/demo", "http://mysvyaz05.ru:9999/s/demo",
+                "http://user@mysvyaz05.ru/s/demo", "not a url")) {
+            equal(link, MyVpnEntryRules.deviceSubscription(link, "abc", "model"));
+        }
         equal(true, MyVpnEntryRules.isVariant(TITLE, TITLE+" · белый список", "белый список"));
         equal(false, MyVpnEntryRules.isVariant(TITLE, "🇩🇪 Германия · белый список", "белый список"));
         equal(true, MyVpnEntryRules.sameVariant(TITLE + " · техработы · Резерв",BACKUP));

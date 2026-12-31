@@ -3,38 +3,73 @@ name: Publish update
 on:
   workflow_run:
     workflows: ["Build APK"]
+    branches: [master]
     types: [completed]
 
 permissions:
   contents: write
   actions: read
 
+concurrency:
+  group: publish-myvpn-mobile
+  cancel-in-progress: false
+
 jobs:
   publish:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
-      - uses: actions/download-artifact@v4
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
         with:
-          name: arm64-v8a
+          name: universal-apk
           path: out
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Prepare
+      - name: Confirm the signed universal package and generate the update record
+        env:
+          RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
         run: |
-          ls -la out
-          APK=$(find out -name '*.apk' | grep -v fdroid | head -1)
-          [ -n "$APK" ] || APK=$(find out -name '*.apk' | head -1)
-          cp "$APK" myvpn.apk
-          B=$(grep -oE '[0-9]{6,}' V2rayNG/app/src/main/java/ru/myvpn/ui/BuildNo.kt | head -1)
-          echo "{\"build\":${B:-0},\"run\":${{ github.event.workflow_run.run_number }}}" > version.json
+          set -euo pipefail
+          mapfile -t files < <(find out/playstore/release -name '*universal*.apk' -type f)
+          test "${#files[@]}" -eq 1
+          cp "${files[0]}" myvpn.apk
+          tools=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          "$tools" verify --print-certs myvpn.apk > signer
+          grep -Fx 'Signer #1 certificate SHA-256 digest: ae59c14e18649b3ac18ccd944a9bc1873b100efd25cd3cb3b7b3d3c4b26532ea' signer
+          "$(dirname "$tools")/aapt2" dump badging myvpn.apk > package.txt
+          grep -F "package: name='ru.myvpn.app' " package.txt
+          if grep -q '^application-debuggable' package.txt; then exit 1; fi
+          BUILD=$(grep -oE '[0-9]{6,}' V2rayNG/app/src/main/java/ru/myvpn/ui/BuildNo.kt | head -1)
+          test "$BUILD" -gt 1797711302
+          sha256sum myvpn.apk > myvpn.apk.sha256
+          jq -n --argjson build "$BUILD" --argjson run "$RUN_NUMBER" --arg sha256 "$(cut -d' ' -f1 myvpn.apk.sha256)" -c '{build:$build,run:$run,sha256:$sha256}' > version.json
           cat version.json
-      - name: Release
+
+      - name: Publish the verified APK first and advertise the build last
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest myvpn.apk version.json --title "MyVPN Mobile" --notes "Автообновление" --target ${{ github.event.workflow_run.head_sha }}
+          set -euo pipefail
+          check_head() { test "$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)" = "$HEAD_SHA"; }
+          check_head
+          tag="mobile-$(jq -r .build version.json)"
+          gh release download latest -p version.json -D prior
+          test "$(jq -r .build prior/version.json)" -le "$(jq -r .build version.json)"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" myvpn.apk version.json myvpn.apk.sha256 --target "$HEAD_SHA" --latest=false --title "MyVPN Mobile · $tag" --notes "Android · обновление серверов и поддержка прямого подключения."
+          fi
+          gh release download "$tag" -p myvpn.apk -D check
+          cmp check/myvpn.apk myvpn.apk
+          check_head
+          gh release upload latest myvpn.apk myvpn.apk.sha256 --clobber
+          gh release download latest -p myvpn.apk -D check --clobber
+          cmp check/myvpn.apk myvpn.apk
+          gh release upload latest version.json --clobber
+          gh release download latest -p version.json -D check --clobber
+          cmp check/version.json version.json
+          gh release edit latest --latest --notes "MyVPN Mobile для Android · исходный код и контрольная сумма в релизе $tag."

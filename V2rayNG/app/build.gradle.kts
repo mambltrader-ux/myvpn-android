@@ -8,9 +8,7 @@ plugins {
 val myVpnReserveCheck = providers.gradleProperty("myvpnReserveCheck").orNull == "true"
 
 android {
-    if (myVpnReserveCheck) {
-        ndkVersion = "30.0.16248370"
-    }
+    ndkVersion = "30.0.16248370"
     namespace = "com.v2ray.ang"
     compileSdk {
         version = release(37) {
@@ -22,8 +20,8 @@ android {
         applicationId = "ru.myvpn.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = if (myVpnReserveCheck) 768 else 765
-        versionName = if (myVpnReserveCheck) "2.4.8" else "2.4.5"
+        versionCode = if (myVpnReserveCheck) 768 else 769
+        versionName = if (myVpnReserveCheck) "2.4.8" else "2.4.9"
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {

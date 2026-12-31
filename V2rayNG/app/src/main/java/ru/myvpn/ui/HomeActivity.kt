@@ -187,7 +187,7 @@ private object Engine {
         try {
             val item = exist?.subscription ?: com.v2ray.ang.dto.entities.SubscriptionItem()
             item.remarks = "MyVPN"; item.url = url.trim(); item.enabled = true
-            item.autoUpdate = true; item.allowInsecureUrl = true
+            item.autoUpdate = true; item.allowInsecureUrl = !MyVpnEntryRules.ownsSubscription(url)
             com.v2ray.ang.handler.MmkvManager.encodeSubscription(subId, item)
         } catch (e: Throwable) { lastErr = "подписка: ${e.javaClass.simpleName}"; return -1 }
         val body = try {
@@ -226,6 +226,7 @@ private object Engine {
             val mm = com.v2ray.ang.handler.MmkvManager
             for (c in mm.decodeSubscriptions()) {
                 val it = c.subscription
+                if (MyVpnEntryRules.ownsSubscription(it.url)) continue
                 if (it.url.startsWith("http://") && (!it.allowInsecureUrl || !it.autoUpdate)) {
                     it.allowInsecureUrl = true; it.autoUpdate = true; mm.encodeSubscription(c.guid, it)
                 }
@@ -264,37 +265,29 @@ private object Engine {
 private object Acct {
     fun subUrls(): List<String> = try {
         com.v2ray.ang.handler.MmkvManager.decodeSubscriptions()
-            .map { it.subscription.url.trim() }.filter { it.contains("/s/") }.reversed()
+            .map { MyVpnEntryRules.secureSubscription(it.subscription.url.trim()) }.filter { it.contains("/s/") }.reversed()
     } catch (e: Throwable) { emptyList() }
 
-    /** Переезд: ссылки подписки со старого IP моста → домен. true — что-то поменяли. */
-    fun migrateSubsToDomain(): Boolean {
+    /** Update the URL in place without replacing the group or any saved servers. */
+    fun upgradeSubscriptions(): Boolean {
         var changed = false
-        try {
-            val mm = com.v2ray.ang.handler.MmkvManager
-            for (c in mm.decodeSubscriptions()) {
-                val it = c.subscription
-                if (it.url.contains("://185.237.186.21/")) {
-                    it.url = it.url.replace("://185.237.186.21/", "://mysvyaz05.ru/")
-                    it.allowInsecureUrl = true; it.autoUpdate = true
-                    mm.encodeSubscription(c.guid, it); changed = true
-                }
+        val entries = try {
+            MmkvManager.decodeSubscriptions()
+        } catch (e: RuntimeException) {
+            LogUtil.w(AppConfig.TAG, "MyVPN subscription migration read failed", e)
+            return false
+        }
+        for (entry in entries) {
+            val item = entry.subscription
+            val url = withDev(item.url)
+            if (url == item.url) continue
+            try {
+                MmkvManager.encodeSubscription(entry.guid, item.copy(url = url, allowInsecureUrl = false))
+                changed = true
+            } catch (e: RuntimeException) {
+                LogUtil.w(AppConfig.TAG, "MyVPN subscription migration failed for ${entry.guid}", e)
             }
-        } catch (e: Throwable) { }
-        return changed
-    }
-
-    /** Уже добавленные подписки MyVPN переводим на «свой ключ для телефона». */
-    fun addDevToSubs(): Boolean {
-        var changed = false
-        try {
-            val mm = com.v2ray.ang.handler.MmkvManager
-            for (c in mm.decodeSubscriptions()) {
-                val it = c.subscription
-                val u = withDev(it.url.trim())
-                if (u != it.url.trim()) { it.url = u; it.allowInsecureUrl = true; it.autoUpdate = true; mm.encodeSubscription(c.guid, it); changed = true }
-            }
-        } catch (e: Throwable) { }
+        }
         return changed
     }
 
@@ -367,12 +360,9 @@ private fun initDev(ctx: Context) {
     val prefix = if (AppConfig.ANG_PACKAGE.endsWith(".v248.reservecheck")) "Test 248 " else ""
     DEV_MODEL = (prefix + Build.MANUFACTURER + " " + Build.MODEL).take(30)
 }
-private fun isOurSub(url: String) = MyVpnEntryRules.ownsSubscription(url)
-/** Для привязки устройства панель получает Android ID и модель. */
-private fun withDev(url: String): String {
-    if (DEV_ID.isEmpty() || !isOurSub(url) || url.contains("d=")) return url
-    return url + (if (url.contains("?")) "&" else "?") + "d=" + DEV_ID + "&m=" + java.net.URLEncoder.encode(DEV_MODEL, "UTF-8")
-}
+private fun withDev(url: String): String = MyVpnEntryRules.deviceSubscription(
+    url, DEV_ID, java.net.URLEncoder.encode(DEV_MODEL, "UTF-8")
+)
 
 private fun daysLeft(left: Long): Long = if (left <= 0) 0 else (left + 86399) / 86400
 
@@ -452,7 +442,7 @@ private suspend fun jamStep(ctx: Context, prefs: android.content.SharedPreferenc
 
 // ---------- покупка подписки ----------
 private object Pay {
-    const val BASE = "http://mysvyaz05.ru"
+    const val BASE = "https://mysvyaz05.ru"
     private fun read(c: HttpURLConnection): org.json.JSONObject {
         val code = c.responseCode
         val st = if (code < 400) c.inputStream else c.errorStream
@@ -761,8 +751,11 @@ class HomeActivity : AppCompatActivity() {
         Engine.warmUp(this)
         applyRuRouting()
         initDev(this)
-        if (Acct.migrateSubsToDomain()) prefs.edit().putLong("subs_at", 0L).putLong("acct_at", 0L).apply()
-        if (Acct.addDevToSubs()) prefs.edit().putLong("subs_at", 0L).apply()
+        lifecycleScope.launch {
+            val changed = withContext(Dispatchers.IO) { Acct.upgradeSubscriptions() }
+            if (changed) prefs.edit().putLong("subs_at", 0L).putLong("acct_at", 0L).apply()
+            if (System.currentTimeMillis() - prefs.getLong("subs_at", 0) > 3600_000L) refreshSubs(false)
+        }
         try {
             val req = androidx.work.PeriodicWorkRequestBuilder<MyVpnWorker>(15, java.util.concurrent.TimeUnit.MINUTES).build()
             androidx.work.WorkManager.getInstance(applicationContext)
@@ -771,7 +764,6 @@ class HomeActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             try { requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 55) } catch (e: Throwable) { }
         }
-        if (System.currentTimeMillis() - prefs.getLong("subs_at", 0) > 3600_000L) refreshSubs(false)
         if (!isReserveCheck) ui.postDelayed({ checkUpdate(false) }, 3000)
         val stamp = try { packageManager.getPackageInfo(packageName, 0).lastUpdateTime } catch (e: Throwable) { 0L }
         if (prefs.getLong("warm", -1L) != stamp) {
@@ -1104,7 +1096,7 @@ class HomeActivity : AppCompatActivity() {
                 if (isChecked && running) refreshOnline()
             }
         }
-        if (isReserveCheck) c.addView(vcol(3).apply {
+        c.addView(vcol(3).apply {
             background = box(CARD, 18, 1, LINE)
             setPadding(dp(16), dp(3), dp(16), dp(12))
             addView(countrySwitch, lp())
@@ -1401,7 +1393,7 @@ class HomeActivity : AppCompatActivity() {
                     }
                     // запасной путь: встроенный импорт движка по ссылке
                     try {
-                        val u = android.net.Uri.parse("v2rayng://install-sub?url=" + java.net.URLEncoder.encode(url, "UTF-8") + "&name=MyVPN")
+                        val u = android.net.Uri.parse("v2rayng://install-sub?url=" + java.net.URLEncoder.encode(withDev(url), "UTF-8") + "&name=MyVPN")
                         startActivity(Intent(Intent.ACTION_VIEW, u).setPackage(packageName))
                         toast("Добавляю через движок…")
                     } catch (e: Throwable) { toast("Не получилось: ${Engine.lastErr}") }
@@ -1416,7 +1408,7 @@ class HomeActivity : AppCompatActivity() {
     }
 
     // ---------- обновления через сервер ----------
-    private val UPDATE_BASE = "http://mysvyaz05.ru/app/"
+    private val UPDATE_BASE = "https://mysvyaz05.ru/app/"
     private var updateShown = false
 
     private fun checkUpdate(manual: Boolean) {
@@ -2492,7 +2484,7 @@ class HomeActivity : AppCompatActivity() {
             failCount = if (lat < 0) (failCount + 1).coerceAtMost(2) else 0
             val wasDown = noNet
             noNet = failCount >= 2
-            val armed = isReserveCheck && countrySwitch.isChecked &&
+            val armed = countrySwitch.isChecked &&
                 activeRoute != MyVpnRoute.MANUAL && !MyVpnEntryRules.manualReserve(selected.remarks)
             val test = recovery.shouldTest(armed, network, lat >= 0, SystemClock.elapsedRealtime())
             if (noNet && test && network != null) {

@@ -48,6 +48,7 @@ internal object MyVpnReserve {
     /** Selection for first import only. The importer stores parsed links in reverse order. */
     internal fun initialSelection(profiles: Map<String, ProfileItem>): String? {
         val ordered = profiles.entries.toList().asReversed()
+        ordered.singleOrNull { MyVpnEntryRules.directNetherlands(it.value.remarks) }?.let { return it.key }
         val regular = ordered.filter { MyVpnEntryRules.base(it.value.remarks) }
         return (regular.firstOrNull { !MyVpnEntryRules.warned(it.value.remarks) }
             ?: regular.firstOrNull()
