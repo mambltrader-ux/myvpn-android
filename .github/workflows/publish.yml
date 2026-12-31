@@ -38,8 +38,7 @@ jobs:
           test "${#files[@]}" -eq 1
           cp "${files[0]}" myvpn.apk
           tools=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
-          "$tools" verify --print-certs myvpn.apk > signer
-          grep -Fx 'Signer #1 certificate SHA-256 digest: ae59c14e18649b3ac18ccd944a9bc1873b100efd25cd3cb3b7b3d3c4b26532ea' signer
+          python3 tools/verify-mobile.py "$tools" myvpn.apk
           "$(dirname "$tools")/aapt2" dump badging myvpn.apk > package.txt
           grep -F "package: name='ru.myvpn.app' " package.txt
           if grep -q '^application-debuggable' package.txt; then exit 1; fi

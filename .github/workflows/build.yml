@@ -144,6 +144,7 @@ jobs:
           trap 'rm -f -- "$key"' EXIT
           printf '%s' "$STORE" | base64 --decode > "$key"
           unset STORE
+          keytool -exportcert -alias "$KEY_ALIAS" -keystore "$key" -storepass:env STORE_PASS | sha256sum | grep -F 'ae59c14e18649b3ac18ccd944a9bc1873b100efd25cd3cb3b7b3d3c4b26532ea'
           tools="$ANDROID_HOME/build-tools/37.0.0"
           for apk in app/build/outputs/apk/*/release/*.apk; do
             "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" \
@@ -156,8 +157,7 @@ jobs:
           set -euo pipefail
           tools="$ANDROID_HOME/build-tools/37.0.0"
           for apk in app/build/outputs/apk/playstore/release/*.apk; do
-            "$tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signer"
-            grep -Fx 'Signer #1 certificate SHA-256 digest: ae59c14e18649b3ac18ccd944a9bc1873b100efd25cd3cb3b7b3d3c4b26532ea' "$RUNNER_TEMP/signer"
+            python3 ../tools/verify-mobile.py "$tools/apksigner" "$apk"
             "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/package"
             grep -F "package: name='ru.myvpn.app' " "$RUNNER_TEMP/package"
             grep -Fx "application-label:'MyVPN Mobile'" "$RUNNER_TEMP/package"
